@@ -1,22 +1,250 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>⚡</text></svg>">
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Developer OS | منصة تعلم البرمجة</title>
-  <meta name="description" content="Developer OS موقع شخصي لتعلم البرمجة خطوة بخطوة: باك إند، داتا إنجينيرنج، وسيكيورتي.">
-<link rel="canonical" href="https://developer-os-teal.vercel.app/landing.html">
-<link rel="stylesheet" href="css/style.css">
+  <title>Developer OS | منصة تعلّم البرمجة والأمن السيبراني خطوة بخطوة</title>
+<meta name="description" content="Developer OS منصة شخصية لتعلم هندسة البرمجيات: 9 مسارات تشمل الباك إند وهندسة البيانات والأمن السيبراني والذكاء الاصطناعي، بدروس واختبارات وتمارين ومراجعات متباعدة.">  <meta name="author" content="محمد أشرف | Mohamed Ashraf">
+  <meta name="robots" content="index, follow">
+  <link rel="canonical" href="https://developer-os-teal.vercel.app/">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Developer OS | تعلّم البرمجة والأمن السيبراني">
+  <meta property="og:description" content="دروس واختبارات وتمارين ومراجعات متباعدة في مكان واحد.">
+  <meta property="og:url" content="https://developer-os-teal.vercel.app/">
+  <meta property="og:locale" content="ar_EG">
+  <meta name="theme-color" content="#05050f">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>⚡</text></svg>">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;800;900&display=swap" rel="stylesheet">
+  <script type="application/ld+json">
+  {"@context":"https://schema.org","@type":"WebSite","name":"Developer OS","url":"https://developer-os-teal.vercel.app/","inLanguage":"ar","description":"منصة شخصية لتعلم الباك إند وهندسة البيانات والأمن السيبراني.","author":{"@type":"Person","name":"محمد أشرف","alternateName":"Mohamed Ashraf"}}
+  </script>
+  <style>
+    :root{--bg:#05050f;--card:rgba(20,20,43,.72);--line:rgba(120,120,255,.18);--txt:#eaeaff;--mut:#9a9ac8;--a:#8b5cf6;--b:#38bdf8;--c:#2dd4bf}
+    *{box-sizing:border-box;margin:0}
+    html{scroll-behavior:smooth}
+    body{font-family:"Cairo",system-ui,sans-serif;background:var(--bg);color:var(--txt);line-height:1.8;overflow-x:hidden}
+    body::before{content:"";position:fixed;inset:0;z-index:0;pointer-events:none;
+      background:radial-gradient(55% 45% at 85% 0%,rgba(139,92,246,.30),transparent),
+                 radial-gradient(45% 40% at 5% 35%,rgba(56,189,248,.18),transparent),
+                 radial-gradient(40% 35% at 60% 100%,rgba(45,212,191,.14),transparent)}
+    body::after{content:"";position:fixed;inset:0;z-index:0;pointer-events:none;opacity:.5;
+      background-image:linear-gradient(var(--line) 1px,transparent 1px),linear-gradient(90deg,var(--line) 1px,transparent 1px);
+      background-size:56px 56px;
+      -webkit-mask-image:radial-gradient(70% 60% at 50% 30%,#000,transparent);mask-image:radial-gradient(70% 60% at 50% 30%,#000,transparent)}
+    .wrap{max-width:1040px;margin:0 auto;padding:22px 18px;position:relative;z-index:1}
+
+    /* الهيدر */
+    header.top{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0}
+    .logo{display:flex;align-items:center;gap:10px;font-weight:900;font-size:22px;letter-spacing:.5px}
+    .logo i{display:grid;place-items:center;width:42px;height:42px;border-radius:13px;font-style:normal;
+      background:linear-gradient(135deg,var(--a),#6366f1);box-shadow:0 0 28px rgba(139,92,246,.6)}
+    .btn{position:relative;display:inline-block;padding:12px 28px;border-radius:14px;text-decoration:none;font-weight:800;color:#fff;
+      background:linear-gradient(135deg,var(--a),#6366f1);box-shadow:0 8px 30px rgba(99,102,241,.45);transition:transform .2s,box-shadow .2s}
+    .btn:hover{transform:translateY(-3px);box-shadow:0 14px 40px rgba(99,102,241,.7)}
+    .btn.ghost{background:rgba(255,255,255,.04);border:1px solid var(--line);box-shadow:none;color:var(--txt)}
+    .btn.ghost:hover{border-color:var(--b);box-shadow:0 0 24px rgba(56,189,248,.35)}
+
+    /* الهيرو */
+    .hero{text-align:center;padding:70px 0 40px}
+    .tag{display:inline-flex;align-items:center;gap:8px;padding:6px 16px;border-radius:999px;border:1px solid var(--line);
+      background:rgba(139,92,246,.12);font-size:14px;color:var(--b);font-weight:600}
+    .tag b{width:8px;height:8px;border-radius:50%;background:var(--c);box-shadow:0 0 10px var(--c);animation:pulse 1.6s infinite}
+    @keyframes pulse{50%{opacity:.25;transform:scale(.7)}}
+    .hero h1{font-size:clamp(34px,7vw,72px);font-weight:900;line-height:1.25;margin:22px 0 16px}
+    .grad{background:linear-gradient(90deg,var(--b),var(--a),var(--c),var(--b));background-size:300% 100%;
+      -webkit-background-clip:text;background-clip:text;color:transparent;animation:flow 6s linear infinite}
+    @keyframes flow{to{background-position:300% 0}}
+    .hero p.sub{color:var(--mut);max-width:680px;margin:0 auto 30px;font-size:clamp(16px,2.2vw,20px)}
+    .cta{display:flex;gap:14px;justify-content:center;flex-wrap:wrap}
+
+    /* التيرمنال */
+    .term{max-width:680px;margin:46px auto 0;text-align:left;direction:ltr;border:1px solid var(--line);border-radius:16px;
+      background:rgba(8,8,22,.85);box-shadow:0 20px 60px rgba(0,0,0,.5),0 0 50px rgba(139,92,246,.18);overflow:hidden;backdrop-filter:blur(6px)}
+    .term .bar{display:flex;gap:7px;padding:10px 14px;border-bottom:1px solid var(--line);background:rgba(255,255,255,.03)}
+    .term .bar span{width:11px;height:11px;border-radius:50%}
+    .term .bar span:nth-child(1){background:#ff5f57}.term .bar span:nth-child(2){background:#febc2e}.term .bar span:nth-child(3){background:#28c840}
+    .term pre{padding:18px;font:14px/1.9 ui-monospace,Consolas,monospace;min-height:190px;white-space:pre-wrap;color:#b8c4ff}
+    .term .g{color:#2dd4bf}.term .p{color:#a78bfa}.term .y{color:#fbbf24}
+    .caret{display:inline-block;width:8px;height:15px;background:var(--b);vertical-align:-2px;animation:blink 1s steps(1) infinite}
+    @keyframes blink{50%{opacity:0}}
+
+    /* الأرقام */
+    .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:14px;margin:60px 0 10px}
+    .stat{text-align:center;padding:22px 10px;border-radius:18px;border:1px solid var(--line);background:var(--card);backdrop-filter:blur(6px)}
+    .stat strong{display:block;font-size:44px;font-weight:900;background:linear-gradient(135deg,var(--b),var(--a));-webkit-background-clip:text;background-clip:text;color:transparent}
+    .stat small{color:var(--mut);font-size:14px}
+
+    h2{font-size:clamp(24px,4vw,34px);font-weight:900;margin:70px 0 8px;text-align:center}
+    h2+p{color:var(--mut);text-align:center;margin-bottom:26px}
+
+    /* الكروت */
+    .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:16px}
+    .card{position:relative;padding:22px;border-radius:20px;border:1px solid var(--line);background:var(--card);backdrop-filter:blur(6px);
+      overflow:hidden;transition:transform .25s,border-color .25s}
+    .card::before{content:"";position:absolute;inset:0;opacity:0;transition:opacity .3s;pointer-events:none;
+      background:radial-gradient(260px circle at var(--mx,50%) var(--my,50%),rgba(139,92,246,.30),transparent 70%)}
+    .card:hover{transform:translateY(-6px);border-color:rgba(139,92,246,.6)}
+    .card:hover::before{opacity:1}
+    .card .ic{display:grid;place-items:center;width:48px;height:48px;border-radius:14px;font-size:24px;margin-bottom:12px;
+      background:linear-gradient(135deg,rgba(139,92,246,.35),rgba(56,189,248,.25));border:1px solid var(--line)}
+    .card h3{font-size:19px;margin-bottom:4px}
+    .card p{color:var(--mut);font-size:15px}
+
+    /* الأمن */
+    .sec{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px}
+    .sec .card{border-color:rgba(45,212,191,.28)}
+    .sec .card .ic{background:linear-gradient(135deg,rgba(45,212,191,.3),rgba(56,189,248,.2))}
+
+    /* المسارات */
+    .tracks{display:flex;gap:12px;justify-content:center;flex-wrap:wrap}
+    .chip{padding:10px 22px;border-radius:999px;border:1px solid var(--line);background:rgba(139,92,246,.12);font-weight:700;transition:.25s}
+    .chip:hover{border-color:var(--c);box-shadow:0 0 22px rgba(45,212,191,.4);transform:translateY(-3px)}
+
+    /* CTA الختامي */
+    .final{margin:80px 0 20px;text-align:center;padding:50px 20px;border-radius:26px;border:1px solid rgba(139,92,246,.4);
+      background:radial-gradient(60% 100% at 50% 0%,rgba(139,92,246,.28),transparent),var(--card)}
+    .final h2{margin:0 0 8px}
+    .final p{color:var(--mut);margin-bottom:22px}
+
+    footer{margin-top:50px;padding:24px 0;border-top:1px solid var(--line);text-align:center;color:var(--mut);font-size:14px}
+    footer .me{font-size:18px;font-weight:800;margin-bottom:4px;background:linear-gradient(90deg,var(--b),var(--a));-webkit-background-clip:text;background-clip:text;color:transparent}
+
+    .rv{opacity:0;transform:translateY(28px);transition:opacity .7s,transform .7s}
+    .rv.in{opacity:1;transform:none}
+  </style>
 </head>
 <body>
-  <div class="page-head" style="justify-content:center">
-    <span>⚡</span>
-    <h1>Developer OS</h1>
+  <div class="wrap">
+    <header class="top">
+      <div class="logo"><i>⚡</i> Developer OS</div>
+      <a class="btn ghost" href="login.html">تسجيل الدخول</a>
+    </header>
+
+    <main>
+      <section class="hero">
+        <span class="tag"><b></b> نظام تعلّم شخصي • Learn • Practice • Prove</span>
+        <h1>اتعلّم <span class="grad">البرمجة والأمن السيبراني</span><br>بالدليل مش بالتخمين</h1>
+        <p class="sub">دروس واختبارات وتمارين ومراجعات متباعدة ومكتبة مصادر في مكان واحد، بتتبّع تقدّمك بصدق وبتفرّق بين اللي فهمته واللي حفظته.</p>
+        <div class="cta">
+          <a class="btn" href="login.html">ابدأ دلوقتي ←</a>
+          <a class="btn ghost" href="#features">اكتشف المنصة</a>
+        </div>
+
+        <div class="term">
+          <div class="bar"><span></span><span></span><span></span></div>
+          <pre id="term"></pre>
+        </div>
+      </section>
+
+      <section class="stats rv">
+        <div class="stat"><strong data-n="9">0</strong><small>مسارات تعلّم</small></div>
+        <div class="stat"><strong data-n="45">0</strong><small>درس في كل مسار</small></div>
+        <div class="stat"><strong data-n="9">0</strong><small>أبعاد لتقييم مستواك</small></div>
+        <div class="stat"><strong data-n="5">0</strong><small>تقييمات للمراجعة</small></div>
+        <div class="stat"><strong data-n="8">0</strong><small>أقسام في كل درس</small></div>
+      </section>
+
+      <section id="features">
+        <h2 class="rv">كل اللي محتاجه في نظام واحد</h2>
+        <p class="rv">من الشرح لحد الإتقان الحقيقي</p>
+        <div class="grid">
+          <article class="card rv"><div class="ic">📚</div><h3>دروس منظّمة</h3><p>كل درس بـ 8 أقسام: مقدمة، شرح، أمثلة، تطبيق، تمارين، اختبار، ملخص، مراجعة.</p></article>
+          <article class="card rv"><div class="ic">🧪</div><h3>اختبارات معرفية</h3><p>دليل حقيقي على مستواك، وبتفرّق بين الحل المستقل والحل بمساعدة.</p></article>
+          <article class="card rv"><div class="ic">💻</div><h3>معمل التمارين</h3><p>تمارين برمجة وقواعد بيانات وأمن، بتلميحات وحل مرجعي وسجل محاولات.</p></article>
+          <article class="card rv"><div class="ic">🔁</div><h3>مراجعات متباعدة</h3><p>بتفكّرك بالمعلومة قبل ما تنساها، وبتظبط الفترات حسب أدائك.</p></article>
+          <article class="card rv"><div class="ic">🔖</div><h3>مكتبة مصادر</h3><p>توثيق رسمي وكتب وكورسات، مصنّفة ومربوطة بالمهارات والمواضيع.</p></article>
+          <article class="card rv"><div class="ic">🐞</div><h3>دفتر الأخطاء</h3><p>سجّل أخطاءك واتعلّم منها، وشوف الأخطاء اللي بتتكرر.</p></article>
+        </div>
+      </section>
+
+      <section>
+        <h2 class="rv">مبني على أمان وذكاء</h2>
+        <p class="rv">بياناتك ليك انت بس</p>
+        <div class="sec">
+          <article class="card rv"><div class="ic">🛡️</div><h3>حسابات محمية</h3><p>تسجيل دخول وصلاحيات على مستوى الصف في قاعدة البيانات.</p></article>
+          <article class="card rv"><div class="ic">🔐</div><h3>اتصال مشفّر</h3><p>كل الاتصال بالموقع عبر HTTPS.</p></article>
+          <article class="card rv"><div class="ic">🧠</div><h3>تعلّم بالأدلة</h3><p>الإتقان بيتحسب من الاختبارات والتمارين المستقلة، مش من تعليم الصح بنفسك.</p></article>
+        </div>
+      </section>
+
+      <section>
+        <h2 class="rv">مسارات التعلّم</h2>
+        <p class="rv">ابدأ من الأساس وكمّل للتخصص</p>
+        <div class="tracks rv">
+          <span class="chip">Computer Science Fundamentals</span>
+          <span class="chip">Software Engineering</span>
+          <span class="chip">Backend  Engineering</span>
+          <span class="chip">Database Engineering</span>
+          <span class="chip">Data Engineering</span>
+          <span class="chip">Infrastructure &amp; Systems</span>
+          <span class="chip">Cyber Security Engineering</span>
+          <span class="chip">AI  Engineering</span>
+          <span class="chip">Advanced Engineering &amp; Career</span>
+        </div>
+      </section>
+
+      <section class="final rv">
+        <h2>جاهز تبدأ؟</h2>
+        <p>سجّل دخولك وكمّل من حيث وقفت.</p>
+        <a class="btn" href="login.html">تسجيل الدخول ←</a>
+      </section>
+    </main>
+
+    <footer>
+      <div class="me">م. محمد أشرف &nbsp;•&nbsp; Eng. Mohamed Ashraf</div>
+      <div>© <span id="y"></span> Developer OS</div>
+    </footer>
   </div>
-  <div class="card">
-    <p>موقع شخصي لتعلم البرمجة خطوة بخطوة: باك إند، داتا إنجينيرنج، وسيكيورتي.</p>
-    <a href="login.html">تسجيل الدخول</a>
-  </div>
+
+  <script type="module">
+    import "./js/bg-extras.js";
+    document.getElementById("y").textContent = new Date().getFullYear();
+
+    // تيرمنال بيكتب لوحده
+    const lines = [
+      '<span class="p">$</span> developer-os --start',
+      '<span class="g">✓</span> loading lessons ........ <span class="g">OK</span>',
+      '<span class="g">✓</span> spaced repetition ...... <span class="g">OK</span>',
+      '<span class="g">✓</span> secure session (RLS) ... <span class="g">OK</span>',
+      '<span class="y">→</span> ready. keep learning, <span class="p">Eng. Mohamed Ashraf</span>',
+    ];
+    const term = document.getElementById("term");
+    let li = 0, done = "";
+    (function next() {
+      if (li >= lines.length) { term.innerHTML = done + '<span class="caret"></span>'; return; }
+      const plain = lines[li].replace(/<[^>]+>/g, "").length;
+      let n = 0;
+      const t = setInterval(() => {
+        n += 2;
+        if (n >= plain) { clearInterval(t); done += lines[li] + "\n"; li++; term.innerHTML = done + '<span class="caret"></span>'; setTimeout(next, 250); return; }
+        term.innerHTML = done + '<span class="caret"></span>';
+      }, 30);
+    })();
+
+    // توهّج الكروت مع الماوس
+    document.querySelectorAll(".card").forEach((c) => c.addEventListener("pointermove", (e) => {
+      const r = c.getBoundingClientRect();
+      c.style.setProperty("--mx", e.clientX - r.left + "px");
+      c.style.setProperty("--my", e.clientY - r.top + "px");
+    }));
+
+    // ظهور تدريجي + عدّادات
+    const io = new IntersectionObserver((es) => es.forEach((e) => {
+      if (!e.isIntersecting) return;
+      e.target.classList.add("in");
+      e.target.querySelectorAll("[data-n]").forEach((el) => {
+        const to = +el.dataset.n, start = performance.now(), dur = 1400;
+        (function tick(now) {
+          const p = Math.min((now - start) / dur, 1);
+          el.textContent = Math.round(to * p);
+          if (p < 1) requestAnimationFrame(tick);
+        })(start);
+      });
+      io.unobserve(e.target);
+    }), { threshold: 0.15 });
+    document.querySelectorAll(".rv").forEach((el) => io.observe(el));
+  </script>
 </body>
 </html>
