@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>⚡</text></svg>">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>مكتبة المصادر</title>
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/roadmap.css">
+  <link rel="stylesheet" href="css/pages.css">
+</head>
+<body>
+  <div id="nav"></div>
+  <h1>مكتبة المصادر</h1>
+  <p>ابدأ دايمًا بالتوثيق الرسمي، وبعده أي مصدر تاني.</p>
+  <p id="err"></p>
+  <p id="ok"></p>
+
+  <div class="grid mini">
+    <div class="card"><strong id="nAll">0</strong><small>مصادر</small></div>
+    <div class="card"><strong id="nVerified">0</strong><small>متحقق منها</small></div>
+    <div class="card"><strong id="nDocs">0</strong><small>توثيق رسمي</small></div>
+  </div>
+
+  <div class="tabs">
+    <button class="tab active" data-tab="list">مصادري</button>
+    <button class="tab" data-tab="add">إضافة مصدر</button>
+  </div>
+
+  <div id="tab-list">
+    <div class="card">
+      <div class="fields">
+        <input id="search" class="full" placeholder="بحث في العنوان والوصف">
+        <select id="typeFilter"></select>
+        <select id="statusFilter">
+          <option value="">كل الحالات</option>
+          <option value="verified">متحقق منه</option>
+          <option value="pending">في انتظار المراجعة</option>
+        </select>
+      </div>
+    </div>
+    <div id="list" class="stack"></div>
+  </div>
+
+  <div id="tab-add" hidden>
+    <div class="card">
+      <div class="fields">
+        <input id="title" class="full" placeholder="العنوان">
+        <input id="url" class="full" dir="ltr" placeholder="https://...">
+        <textarea id="description" class="text full" rows="2" placeholder="وصف (اختياري)"></textarea>
+        <label>النوع <select id="type"></select></label>
+        <label>اللغة
+          <select id="language">
+            <option value="en">English</option>
+            <option value="ar">عربي</option>
+            <option value="other">لغة تانية</option>
+          </select>
+        </label>
+        <label>الصعوبة <select id="difficulty"></select></label>
+        <label>المهارة <select id="skill"></select></label>
+        <label class="full">الموضوع <select id="topic"></select></label>
+        <button id="add">➕ إضافة مصدر</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    import "./js/nav.js";
+    import { requireUser } from "./js/auth.js";
+    import { ask } from "./js/dialog.js";
+    import {
+      listResources, listLinkOptions, addResource, updateResource, deleteResource,
+    } from "./js/resources.service.js";
+
+    // ---------- helpers ----------
+    const $ = (id) => document.getElementById(id);
+    const el = (tag, text, cls) => {
+      const e = document.createElement(tag);
+      if (text !== undefined && text !== null) e.textContent = text;
+      if (cls) e.className = cls;
+      return e;
+    };
+    const safe = (fn) => async (...a) => {
+      try { $("err").textContent = ""; $("ok").textContent = ""; await fn(...a); }
+      catch (e) { $("err").textContent = e.message; $("err").scrollIntoView({ block: "nearest" }); }
+    };
+    const btn = (text, cls, fn) => {
+      const b = el("button", text, cls);
+      if (fn) b.onclick = safe(fn);
+      return b;
+    };
+    const row = (...kids) => { const r = el("div", null, "row"); r.append(...kids); return r; };
+    const badge = (text) => el("span", text, "badge");
+    const card = (tone) => {
+      const c = el("div", null, "card task");
+      if (tone) c.dataset.tone = tone;
+      return c;
+    };
+    const addOption = (select, value, label) => select.add(new Option(label, value));
+
+    const TYPES = {
+      official_docs: "توثيق رسمي", book: "كتاب", course: "كورس", tutorial: "شرح عملي",
+      paper: "بحث", video: "فيديو", article: "مقال", practice: "منصة تمارين",
+      reference: "موقع مرجعي",
+    };
+    const STATUS = { pending: "في انتظار المراجعة", verified: "متحقق منه" };
+    const LANG = { en: "English", ar: "عربي", other: "لغة تانية" };
+    let resources = [];
+
+    // ---------- تبويبات ----------
+    function showTab(name) {
+      document.querySelectorAll(".tabs .tab").forEach((t) =>
+        t.classList.toggle("active", t.dataset.tab === name));
+      $("tab-list").hidden = name !== "list";
+      $("tab-add").hidden = name !== "add";
+    }
+    document.querySelectorAll(".tabs .tab").forEach((t) => {
+      t.onclick = () => showTab(t.dataset.tab);
+    });
+
+    // ---------- عرض ----------
+    function render() {
+      $("nAll").textContent = resources.length;
+      $("nVerified").textContent = resources.filter((r) => r.status === "verified").length;
+      $("nDocs").textContent = resources.filter((r) => r.resource_type === "official_docs").length;
+
+      const box = $("list");
+      box.replaceChildren();
+      const text = $("search").value.trim().toLowerCase();
+      const shown = resources.filter((r) =>
+        (!text || `${r.title} ${r.description ?? ""}`.toLowerCase().includes(text)) &&
+        (!$("typeFilter").value || r.resource_type === $("typeFilter").value) &&
+        (!$("statusFilter").value || r.status === $("statusFilter").value));
+
+      // التوثيق الرسمي الأول
+      shown.sort((a, b) =>
+        (b.resource_type === "official_docs") - (a.resource_type === "official_docs"));
+
+      if (!shown.length) {
+        box.append(el("div", resources.length
+          ? "مفيش نتايج بالفلتر ده."
+          : "مفيش مصادر لسه. ابدأ بالتوثيق الرسمي للحاجة اللي بتذاكرها.", "empty"));
+        return;
+      }
+
+      for (const r of shown) {
+        const c = card(r.resource_type === "official_docs" ? "info" : null);
+
+        const link = el("a", r.title);
+        link.href = r.url;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        const titleBox = el("b");
+        titleBox.append(link);
+        c.append(titleBox);
+        const badges = [TYPES[r.resource_type], LANG[r.language] ?? r.language]
+          .concat(r.difficulty ? [`صعوبة ${r.difficulty}`] : [])
+          .concat(r.skills?.name_ar ? [r.skills.name_ar] : [])
+          .concat(r.topics?.name ? [r.topics.name] : []);
+        c.append(row(...badges.map(badge)));
+        if (r.description) c.append(el("div", r.description));
+
+        const status = el("select");
+        for (const [key, label] of Object.entries(STATUS)) addOption(status, key, label);
+        status.value = r.status;
+        status.onchange = safe(async () => {
+          await updateResource(r.id, { status: status.value });
+          await load();
+        });
+
+        const rating = el("select");
+        addOption(rating, "", "من غير تقييم");
+        for (const n of [1, 2, 3, 4, 5]) addOption(rating, n, `تقييمي ${n}`);
+        rating.value = r.rating ?? "";
+        rating.onchange = safe(async () => {
+          await updateResource(r.id, { rating: Number(rating.value) || null });
+          await load();
+        });
+
+        const del = btn("🗑️ حذف", "remove", async () => {
+          if (!(await ask(`تمسح "${r.title}"؟`, { ok: "أيوه، امسحه", danger: true }))) return;
+          await deleteResource(r.id);
+          await load();
+        });
+
+        c.append(row(status, rating, del));
+        box.append(c);
+      }
+    }
+
+    const load = safe(async () => {
+      resources = await listResources();
+      render();
+    });
+
+    // ---------- الإضافة ----------
+    $("add").onclick = safe(async () => {
+      if (!$("title").value.trim() || !$("url").value.trim()) throw new Error("اكتب العنوان والرابط");
+      await addResource({
+        title: $("title").value.trim(),
+        url: $("url").value.trim(),
+        description: $("description").value.trim() || null,
+        resource_type: $("type").value,
+        language: $("language").value,
+        difficulty: Number($("difficulty").value) || null,
+        skill_id: $("skill").value || null,
+        topic_id: $("topic").value || null,
+      });
+      for (const id of ["title", "url", "description"]) $(id).value = "";
+      await load();
+      showTab("list");
+      $("ok").textContent = "اتضاف المصدر ✅";
+    });
+
+    $("search").oninput = render;
+    $("typeFilter").onchange = render;
+    $("statusFilter").onchange = render;
+
+    // ---------- init ----------
+    async function init() {
+      addOption($("typeFilter"), "", "كل الأنواع");
+      for (const [key, label] of Object.entries(TYPES)) {
+        addOption($("type"), key, label);
+        addOption($("typeFilter"), key, label);
+      }
+      addOption($("difficulty"), "", "من غير");
+      for (const n of [1, 2, 3, 4, 5]) addOption($("difficulty"), n, `صعوبة ${n}`);
+
+      const { skills, topics } = await listLinkOptions();
+      addOption($("skill"), "", "من غير");
+      addOption($("topic"), "", "من غير");
+      for (const s of skills) addOption($("skill"), s.id, s.name_ar);
+      for (const t of topics) addOption($("topic"), t.id, `${t.modules?.name ?? ""} / ${t.name}`);
+
+      await load();
+    }
+
+    if (await requireUser()) safe(init)();
+  </script>
+</body>
+</html>

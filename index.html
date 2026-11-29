@@ -1,0 +1,383 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>⚡</text></svg>">
+  <meta charset="UTF-8">
+  <meta name="robots" content="noindex">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Developer OS</title>
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/dashboard.css">
+  <meta name="robots" content="noindex">
+</head>
+<body>
+  <div id="nav"></div>
+  <svg width="0" height="0" style="position:absolute">
+    <linearGradient id="grad"><stop offset="0" stop-color="#8b5cf6"/><stop offset="1" stop-color="#22d3ee"/></linearGradient>
+  </svg>
+
+  <h1 id="hello"></h1>
+  <p id="who"></p>
+  <p id="err"></p>
+
+  <section class="card">
+    <h2>تعمل إيه دلوقتي</h2>
+    <div id="now">...</div>
+  </section>
+
+  <section class="card hero">
+    <h2 data-i18n="home.start"></h2>
+    <div id="coach">...</div>
+  </section>
+
+  <div class="grid stats" id="stats"></div>
+
+  <div class="grid">
+    <section class="card center"><h3 id="goalTitle"></h3><div id="goal"></div></section>
+    <section class="card">
+      <h3 id="chartTitle"></h3>
+      <div class="chart" id="chart"></div>
+      <small><span data-i18n="home.week"></span> <b id="week">0</b> <span data-i18n="home.min"></span> |
+      <span data-i18n="home.today"></span> <b id="today">0</b> <span data-i18n="home.min"></span></small>
+    </section>
+  </div>
+
+  <section class="card"><h2 data-i18n="home.study"></h2><div id="session"></div></section>
+
+  <div class="grid">
+    <section class="card"><h2 data-i18n="home.reviews"></h2><ul id="reviews"></ul></section>
+    <section class="card">
+      <h2 data-i18n="home.tasks"></h2>
+      <input id="taskTitle" data-i18n-placeholder="home.newTask">
+      <button id="addTask" data-i18n="home.add"></button>
+      <ul id="tasks"></ul>
+    </section>
+  </div>
+
+  <div class="grid" id="dash"></div>
+
+  <script type="module">
+    import "./js/nav.js";
+    import { t, applyTranslations, getLang } from "./js/i18n.js";
+    import { requireUser } from "./js/auth.js";
+    import { listTasks, addTask, completeTask, scheduleDelete, undoDelete, UNDO_MS } from "./js/tasks.service.js";
+    import { undoBar } from "./js/undo.js";
+    import { getActiveSession, startSession, stopSession, ACTIVITY_TYPES } from "./js/sessions.service.js";
+    import { dueReviews, submitReview, undoResult } from "./js/reviews.service.js";
+    import { icon } from "./js/icons.js";
+    import { getRecommendations } from "./js/coach.service.js";
+    import { nowData, weekActivity, dailyTarget, openTasksCount, openErrorsCount } from "./js/home.service.js";
+    import { toDateStr } from "./js/analytics.service.js";
+    import * as dash from "./js/dashboard.service.js";
+
+    applyTranslations();
+    const $ = (id) => document.getElementById(id);
+    const L = (ar, en) => (getLang() === "ar" ? ar : en);
+    const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    function el(tag, text, className) {
+      const node = document.createElement(tag);
+      if (text != null) node.textContent = text;
+      if (className) node.className = className;
+      return node;
+    }
+    const safe = (fn) => async (...a) => {
+      try { $("err").textContent = ""; await fn(...a); }
+      catch (e) { $("err").textContent = e.message; }
+    };
+    // بيشغّل الحركة بعد ما العنصر يترسم
+    const later = (fn) => setTimeout(fn, 60);
+
+    function countUp(node, to) {
+      if (calm) { node.textContent = to; return; }
+      const start = performance.now();
+      const step = (now) => {
+        const p = Math.max(0, Math.min(1, (now - start) / 900));
+        node.textContent = Math.round(to * p);
+        if (p < 1) requestAnimationFrame(step);
+      };
+      requestAnimationFrame(step);
+    }
+
+    function ring(value, max) {
+      const NS = "http://www.w3.org/2000/svg";
+      const ratio = max ? Math.min(1, value / max) : 0;
+      const make = (tag, attrs) => {
+        const n = document.createElementNS(NS, tag);
+        for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+        return n;
+      };
+      const svg = make("svg", { viewBox: "0 0 120 120", class: "ring" });
+      const length = 2 * Math.PI * 50;
+      const base = { cx: 60, cy: 60, r: 50, transform: "rotate(-90 60 60)" };
+      const arc = make("circle", { ...base, class: "value", "stroke-dasharray": length, "stroke-dashoffset": length });
+      const label = make("text", { x: 60, y: 60 });
+      label.textContent = Math.round(ratio * 100) + "%";
+      svg.append(make("circle", { ...base, class: "track" }), arc, label);
+      if (ratio > 0) later(() => arc.setAttribute("stroke-dashoffset", length * (1 - ratio)));
+      else arc.style.display = "none";
+      return svg;
+    }
+
+    const renderNow = safe(async () => {
+      const { reviews, task, lesson, session } = await nowData();
+      const line = (text, href) => {
+        const li = el("li");
+        const a = el("a", text);
+        a.href = href;
+        li.append(a);
+        return li;
+      };
+
+      let taskText = "مفيش مهام مفتوحة";
+      if (task) {
+        taskText = `أقرب مهمة: ${task.title}`;
+        if (task.date) taskText += task.date === toDateStr(new Date()) ? " (النهارده)" : ` (${task.date})`;
+      }
+
+      const list = el("ul");
+      list.append(
+        line(reviews.length ? `مراجعات النهارده: ${reviews.length}` : "مفيش مراجعات النهارده", "reviews.html"),
+        line(taskText, "tasks.html"),
+        line(lesson
+          ? `وقفت عند: ${lesson.title_ar} (${lesson.sectionsDone} من ${lesson.sectionsTotal} أقسام)`
+          : "مفيش درس جاري", "lessons.html"),
+      );
+
+      if (session) {
+        $("now").replaceChildren(list, el("p", `في جلسة شغالة دلوقتي: ${session.subject}`));
+        return;
+      }
+
+      const subject = task?.title ?? lesson?.title_ar ?? "مذاكرة";
+      const start = el("button", "ابدأ جلسة 25 دقيقة");
+      start.title = subject;
+      start.onclick = safe(async () => {
+        start.disabled = true;
+        try {
+          await startSession(subject, "study");
+          // مؤقت ⏳ اللي في ui.js بيقرا القيمة دي كل ثانية
+          localStorage.setItem("focusEnd", Date.now() + 25 * 60000);
+          await renderSession(); await renderNow(); await renderCoach();
+        } finally {
+          start.disabled = false;
+        }
+      });
+      $("now").replaceChildren(list, start);
+    });
+
+    const renderActivity = safe(async () => {
+      const [days, target] = await Promise.all([weekActivity(), dailyTarget()]);
+      const today = days[6].minutes;
+      countUp($("today"), today);
+      countUp($("week"), days.reduce((sum, d) => sum + d.minutes, 0));
+
+      const max = Math.max(...days.map((d) => d.minutes), 1);
+      $("chart").replaceChildren(...days.map((d) => {
+        const col = el("div", null, "col");
+        const bar = el("div", null, "bar");
+        bar.title = d.minutes;
+        later(() => (bar.style.height = Math.max(3, (d.minutes / max) * 110) + "px"));
+        col.append(el("span", d.minutes || ""), bar,
+          el("span", d.date.toLocaleDateString(L("ar-EG", "en-US"), { weekday: "short" })));
+        return col;
+      }));
+
+      if (target) {
+        $("goal").replaceChildren(ring(today, target), el("div", `${today} / ${target} ${t("home.min")}`));
+      } else {
+        const a = el("a", L("حدد هدفك من الإعدادات", "Set your goal in settings"));
+        a.href = "settings.html";
+        $("goal").replaceChildren(a);
+      }
+    });
+
+    const renderStats = safe(async () => {
+      const [tasks, reviews, errors] = await Promise.all([openTasksCount(), dueReviews(), openErrorsCount()]);
+      $("stats").replaceChildren(...[
+        ["check", tasks, L("مهام مفتوحة", "Open tasks"), "tasks.html"],
+        ["repeat", reviews.length, L("مراجعات مستحقة", "Due reviews"), "reviews.html"],
+        ["bug", errors, L("أخطاء مفتوحة", "Open errors"), "errors.html"],
+      ].map(([name, n, label, href]) => {
+        const card = el("a", null, "card stat");
+        card.href = href;
+        const num = el("span", "0", "num");
+        countUp(num, n);
+        const pic = el("div", null, "icon");
+        pic.append(icon(name));
+        card.append(pic, num, el("small", label));
+        return card;
+      }));
+    });
+
+    const renderCoach = safe(async () => {
+      const box = $("coach");
+      const recs = await getRecommendations();
+      box.replaceChildren();
+      if (!recs.length) { box.textContent = t("coach.empty"); return; }
+      recs.forEach((r, i) => {
+        const item = el("div", null, i ? "then" : "");
+        item.append(el(i ? "b" : "h3", t(i ? "coach.then" : "coach.next") + r.title), el("div", t("coach.why") + r.reason));
+        if (r.link) {
+          const a = el("a", t("coach.open"), i ? "" : "cta");
+          a.href = r.link;
+          item.append(a);
+        }
+        box.append(item);
+      });
+    });
+
+    const renderSession = safe(async () => {
+      const active = await getActiveSession();
+      const box = $("session");
+      box.replaceChildren();
+      if (active) {
+        const label = el("p", t("session.on", { subject: active.subject }) + ` (${ACTIVITY_TYPES[active.activity_type] ?? ""})`);
+        const rate = el("select");
+        rate.append(new Option(L("الإنتاجية؟", "Productivity?"), ""));
+        for (let i = 1; i <= 5; i++) rate.append(new Option(i + "/5", String(i)));
+        const notes = el("input");
+        notes.placeholder = L("ملاحظات (اختياري)", "Notes (optional)");
+        const stop = el("button", t("session.stop"));
+        stop.onclick = safe(async () => {
+          await stopSession(active.id, Number(rate.value) || null, notes.value);
+          localStorage.removeItem("focusEnd");
+          await renderSession(); await renderNow(); await renderActivity(); await renderCoach();
+        });
+        box.append(label, rate, notes, stop);
+      } else {
+        const input = el("input");
+        input.placeholder = t("session.what");
+        const type = el("select");
+        for (const [v, l] of Object.entries(ACTIVITY_TYPES)) type.append(new Option(l, v));
+        const start = el("button", t("session.start"));
+        start.onclick = safe(async () => {
+          if (!input.value.trim()) return;
+          await startSession(input.value, type.value);
+          await renderSession(); await renderNow();
+        });
+        box.append(input, type, start);
+      }
+    });
+
+    const renderReviews = safe(async () => {
+      const list = await dueReviews();
+      const ul = $("reviews");
+      ul.replaceChildren();
+      if (!list.length) { ul.textContent = t("home.noReviews"); return; }
+      const refresh = async () => {
+        await renderReviews(); await renderNow(); await renderStats(); await renderCoach();
+      };
+      for (const r of list) {
+        const li = el("li", r.title + " ");
+        for (const result of ["forgot", "hard", "good", "easy"]) {
+          const b = el("button", t(`review.${result}`));
+          b.onclick = safe(async () => {
+            const logId = await submitReview(r, result);
+            if (logId) {
+              undoBar("اتقيّمت", UNDO_MS,
+                safe(async () => { await undoResult(logId); await refresh(); }),
+                () => {});
+            }
+            await refresh();
+          });
+          li.append(b);
+        }
+        ul.append(li);
+      }
+    });
+
+    const renderTasks = safe(async () => {
+      const list = await listTasks();
+      const ul = $("tasks");
+      ul.replaceChildren();
+      const refresh = async () => { await renderTasks(); await renderNow(); await renderStats(); await renderCoach(); };
+      for (const task of list) {
+        const li = el("li", task.title + " ");
+        const done = el("button", t("home.done"));
+        done.onclick = safe(async () => { await completeTask(task.id); await refresh(); });
+        const del = el("button", t("home.delete"));
+        del.dataset.undo = "yes";
+        del.onclick = safe(async () => {
+          scheduleDelete(task.id);
+          undoBar("اتمسحت", UNDO_MS,
+            safe(async () => { undoDelete(task.id); await refresh(); }),
+            safe(refresh));
+          await refresh();
+        });
+        li.append(done, del);
+        ul.append(li);
+      }
+    });
+
+    $("addTask").onclick = safe(async () => {
+      if (!$("taskTitle").value.trim()) return;
+      await addTask($("taskTitle").value);
+      $("taskTitle").value = "";
+      await renderTasks(); await renderNow(); await renderStats(); await renderCoach();
+    });
+
+    const WIDGETS = [
+      ["🎯 هدف النهارده", dash.todayTarget, "مفيش هدف يومي. حدده من الإعدادات."],
+      ["⏱️ وقت المذاكرة", dash.studyTime, "مفيش بيانات."],
+      ["📈 التقدم العام", dash.overallProgress, "مفيش تراك مفعّل. فعّل واحد من المنهج.", true],
+      ["🧭 تركيزك الحالي", dash.currentFocus, "مفيش تراك مفعّل. فعّل واحد من المنهج."],
+      ["✅ مهام النهارده", dash.todayTasks, "مفيش مهام لليوم ده."],
+      ["📚 دروس جارية", dash.activeLessons, "مفيش دروس جارية."],
+      ["⚠️ أضعف مهاراتك", dash.weakSkills, "مفيش تقييمات. قيّم أول مهارة."],
+      ["🏅 مهارات عليها دليل", dash.masteredSkills, "مفيش مهارة عليها دليل كامل لسه."],
+      ["📝 آخر التقييمات", dash.recentAssessments, "مفيش دليل تحسن متسجل لسه."],
+      ["🧪 آخر الاختبارات", dash.recentQuizzes, "مفيش اختبارات اتسلّمت لسه."],
+      ["🔁 المراجعات الجاية", dash.upcomingReviews, "مفيش مراجعات مجدولة."],
+      ["🚀 المشاريع النشطة", dash.activeProjects, "مفيش مشاريع نشطة."],
+      ["🐞 أخطاء لسه مفتوحة", dash.openErrors, "مفيش أخطاء مفتوحة."],
+      ["🏆 آخر الإنجازات", dash.achievedMilestones, "مفيش إنجازات متحققة لسه."],
+    ];
+
+    // أيقونة لكل ويدجت بنفس ترتيب WIDGETS
+    const WIDGET_ICONS = ["target", "timer", "chart", "map", "check", "book", "sliders",
+      "bolt", "note", "flask", "repeat", "rocket", "bug", "bookmark"];
+
+    async function showWidget([title, load, empty, asRing], index) {
+      const card = el("section", null, "card");
+      const ul = el("ul");
+      ul.append(el("li", "..."));
+      const heading = el("h3");
+      // بنشيل الإيموجي اللي في أول العنوان
+      heading.append(icon(WIDGET_ICONS[index], "head-ico"), " " + title.slice(title.indexOf(" ") + 1));
+      card.append(heading, ul);
+      $("dash").append(card);
+      try {
+        const items = await load();
+        ul.replaceChildren(...items.map((item) => {
+          const li = el("li", item.text ?? item);
+          if (item.max) {
+            if (asRing) li.append(ring(item.value, item.max));
+            else {
+              const bar = el("progress");
+              bar.max = item.max;
+              bar.value = item.value;
+              li.append(bar);
+            }
+          }
+          return li;
+        }));
+        if (!items.length) ul.append(el("li", empty));
+      } catch (e) {
+        ul.replaceChildren(el("li", "حصل خطأ: " + e.message));
+      }
+    }
+
+    const user = await requireUser();
+    if (user) {
+      // $("who").textContent = user.email;
+      const hour = new Date().getHours();
+      $("hello").textContent = hour < 12 ? L("صباح الفل ☀️", "Good morning ☀️") : L("مساء الفل 🌙", "Good evening 🌙");
+      $("goalTitle").textContent = L("هدف النهارده", "Today's goal");
+      $("chartTitle").textContent = L("نشاط آخر 7 أيام (دقايق)", "Last 7 days (minutes)");
+      renderNow(); renderCoach(); renderStats(); renderActivity(); renderSession(); renderReviews(); renderTasks();
+      WIDGETS.forEach(showWidget);
+    }
+  </script>
+</body>
+</html>

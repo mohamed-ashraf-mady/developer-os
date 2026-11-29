@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>⚡</text></svg>">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>أسئلة المقابلات</title>
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/roadmap.css">
+  <link rel="stylesheet" href="css/pages.css">
+</head>
+<body>
+  <div id="nav"></div>
+  <h1>أسئلة المقابلات</h1>
+  <p>جاوب من دماغك الأول، وبعدين قارن بإجابتك القديمة. الثقة القليلة معلومة مفيدة، مش فشل.</p>
+  <p id="err"></p>
+  <p id="ok"></p>
+
+  <div class="grid mini">
+    <div class="card"><strong id="nAll">0</strong><small>أسئلة</small></div>
+    <div class="card"><strong id="nAnswered">0</strong><small>جاوبتها</small></div>
+    <div class="card"><strong id="nWeak">0</strong><small>محتاجة شغل</small></div>
+  </div>
+
+  <div class="tabs">
+    <button class="tab active" data-tab="list">🎤 الأسئلة</button>
+    <button class="tab" data-tab="add">➕ سؤال جديد</button>
+    <button class="tab" data-tab="summary">📊 ملخص الأقسام</button>
+  </div>
+
+  <div id="tab-list">
+    <div class="card">
+      <div class="fields">
+        <label>القسم <select id="filter"></select></label>
+        <label><input type="checkbox" id="weakOnly"> الضعيفة بس</label>
+      </div>
+    </div>
+    <div id="list" class="stack"></div>
+  </div>
+
+  <div id="tab-add" hidden>
+    <div class="card">
+      <div class="fields">
+        <label>القسم <select id="category"></select></label>
+        <textarea class="text full" id="question" rows="3" dir="auto" placeholder="السؤال"></textarea>
+        <button id="add">➕ إضافة سؤال</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="tab-summary" hidden>
+    <div id="summary" class="grid"></div>
+  </div>
+
+  <script type="module">
+    import "./js/nav.js";
+    import { requireUser } from "./js/auth.js";
+    import { ask } from "./js/dialog.js";
+    import { addReview } from "./js/reviews.service.js";
+    import { toDateStr } from "./js/analytics.service.js";
+    import { listQuestions, addQuestion, addAttempt, deleteQuestion } from "./js/interview.service.js";
+
+    // ---------- helpers ----------
+    const $ = (id) => document.getElementById(id);
+    const el = (tag, text, cls) => {
+      const e = document.createElement(tag);
+      if (text !== undefined && text !== null) e.textContent = text;
+      if (cls) e.className = cls;
+      return e;
+    };
+    const safe = (fn) => async (...a) => {
+      try { $("err").textContent = ""; $("ok").textContent = ""; await fn(...a); }
+      catch (e) { $("err").textContent = e.message; $("err").scrollIntoView({ block: "nearest" }); }
+    };
+    // الزرار بيتقفل لحد ما العملية تخلص عشان مايتداسش مرتين
+    const btn = (text, cls, fn) => {
+      const b = el("button", text, cls);
+      if (fn) b.onclick = safe(async () => {
+        b.disabled = true;
+        try { await fn(b); } finally { b.disabled = false; }
+      });
+      return b;
+    };
+    const row = (...kids) => { const r = el("div", null, "row"); r.append(...kids.filter(Boolean)); return r; };
+    const badge = (text) => el("span", text, "badge");
+    const card = (tone) => {
+      const c = el("div", null, "card task");
+      if (tone) c.dataset.tone = tone;
+      return c;
+    };
+    const labeled = (text, input) => { const l = el("label", text + " "); l.append(input); return l; };
+
+    const CATEGORIES = {
+      java: "Java", oop: "OOP", dsa: "DSA", sql: "SQL", databases: "Databases",
+      backend: "Backend", networking: "Networking", os: "Operating Systems",
+      system_design: "System Design", ai: "AI", security: "Security",
+    };
+    let questions = [];
+
+    // ---------- تبويبات ----------
+    function showTab(name) {
+      document.querySelectorAll(".tabs .tab").forEach((t) =>
+        t.classList.toggle("active", t.dataset.tab === name));
+      for (const n of ["list", "add", "summary"]) $("tab-" + n).hidden = name !== n;
+    }
+    document.querySelectorAll(".tabs .tab").forEach((t) => {
+      t.onclick = () => showTab(t.dataset.tab);
+    });
+
+    // ---------- الملخص ----------
+    function renderSummary() {
+      $("nAll").textContent = questions.length;
+      $("nAnswered").textContent = questions.filter((q) => q.latest).length;
+      $("nWeak").textContent = questions.filter((q) => q.weak).length;
+
+      const box = $("summary");
+      box.replaceChildren();
+      if (!questions.length) {
+        box.append(el("div", "مفيش أسئلة لسه. ضيف أول سؤال.", "empty"));
+        return;
+      }
+      for (const [key, label] of Object.entries(CATEGORIES)) {
+        const items = questions.filter((q) => q.category === key);
+        if (!items.length) continue;
+        const answered = items.filter((q) => q.latest).length;
+        const weak = items.filter((q) => q.weak).length;
+        const c = card(weak ? "mid" : answered === items.length ? "low" : "info");
+        const bar = el("progress");
+        bar.max = items.length;
+        bar.value = answered;
+        c.append(
+          el("b", label),
+          row(badge(`${items.length} سؤال`), badge(`جاوبت ${answered}`), weak && badge(`ضعيف ${weak}`)),
+          bar,
+          btn("اعرض الأسئلة", "ghost", () => {
+            $("filter").value = key;
+            $("weakOnly").checked = false;
+            renderList();
+            showTab("list");
+          }),
+        );
+        box.append(c);
+      }
+    }
+
+    // ---------- القايمة ----------
+    function renderList() {
+      const box = $("list");
+      box.replaceChildren();
+      const shown = questions.filter((q) =>
+        (!$("filter").value || q.category === $("filter").value) &&
+        (!$("weakOnly").checked || q.weak));
+      if (!shown.length) {
+        box.append(el("div", questions.length ? "مفيش أسئلة بالفلتر ده." : "مفيش أسئلة لسه. ضيف أول سؤال.", "empty"));
+        return;
+      }
+
+      for (const q of shown) {
+        const c = card(q.weak ? "high" : q.latest ? "low" : "info");
+        const title = el("b", q.question);
+        title.dir = "auto";
+        c.append(title);
+        c.append(row(
+          badge(CATEGORIES[q.category] ?? q.category),
+          q.latest ? badge(`الثقة ${q.latest.confidence} من 5`) : badge("لسه ماجاوبتهوش"),
+          q.attempts.length && badge(`المحاولات: ${q.attempts.length}`),
+          q.weak && badge("محتاج شغل"),
+        ));
+
+        // محاولة جديدة
+        const answer = el("textarea", null, "text full");
+        answer.rows = 4;
+        answer.dir = "auto";
+        answer.placeholder = "جاوب من دماغك قبل ما تفتح الإجابة القديمة";
+        const confidence = el("select");
+        for (const n of [1, 2, 3, 4, 5]) confidence.add(new Option(`${n} من 5`, n));
+        confidence.value = 3;
+
+        const form = el("div", null, "fields");
+        form.append(answer, labeled("ثقتي", confidence), btn("💾 حفظ المحاولة", null, async () => {
+          if (!answer.value.trim()) throw new Error("اكتب إجابتك الأول");
+          await addAttempt(q.id, answer.value, Number(confidence.value));
+          await load();
+          $("ok").textContent = "اتحفظت المحاولة ✅";
+        }));
+        const tryIt = el("details");
+        tryIt.append(el("summary", "✍️ جاوب دلوقتي"), form);
+        c.append(tryIt);
+
+        // الإجابة القديمة
+        if (q.latest) {
+          const old = el("details");
+          const text = el("div", q.latest.answer);
+          text.dir = "auto";
+          old.append(el("summary", `📜 آخر إجابة (${toDateStr(new Date(q.latest.created_at))})`), text);
+          c.append(old);
+        }
+
+        c.append(row(
+          btn("🔁 أضف مراجعة", "ghost", async (b) => {
+            await addReview(`سؤال مقابلة: ${q.question}`);
+            $("ok").textContent = "اتضاف للمراجعات ✅";
+          }),
+          btn("🗑️ حذف", "remove", async () => {
+            if (!(await ask("تمسح السؤال وكل محاولاته؟", { ok: "أيوه، امسحه", danger: true }))) return;
+            await deleteQuestion(q.id);
+            await load();
+          }),
+        ));
+        box.append(c);
+      }
+    }
+
+    const load = safe(async () => {
+      questions = await listQuestions();
+      renderSummary();
+      renderList();
+    });
+
+    // ---------- الإضافة ----------
+    $("add").onclick = safe(async () => {
+      if (!$("question").value.trim()) throw new Error("اكتب السؤال");
+      await addQuestion($("category").value, $("question").value);
+      $("question").value = "";
+      $("filter").value = "";
+      $("weakOnly").checked = false;
+      await load();
+      showTab("list");
+      $("ok").textContent = "اتضاف السؤال ✅";
+    });
+
+    $("filter").onchange = renderList;
+    $("weakOnly").onchange = renderList;
+
+    // ---------- init ----------
+    async function init() {
+      $("filter").add(new Option("كل الأقسام", ""));
+      for (const [key, label] of Object.entries(CATEGORIES)) {
+        $("category").add(new Option(label, key));
+        $("filter").add(new Option(label, key));
+      }
+      await load();
+    }
+
+    if (await requireUser()) safe(init)();
+  </script>
+</body>
+</html>

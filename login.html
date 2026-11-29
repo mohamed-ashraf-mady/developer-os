@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>⚡</text></svg>">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title data-i18n="login.title">Developer OS</title>
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/roadmap.css">
+  <link rel="stylesheet" href="css/pages.css">
+</head>
+<body>
+  <div id="nav"></div>
+  <div class="page-head" style="justify-content:center">
+    <span>⚡</span>
+    <h1>Developer OS</h1>
+  </div>
+
+  <div class="card">
+    <div class="tabs" style="display:flex;gap:8px">
+      <button type="button" class="tab active" data-mode="signin" data-i18n="login.signin" style="width:auto;flex:1"></button>
+      <button type="button" class="tab" data-mode="signup" data-i18n="login.signup" style="width:auto;flex:1"></button>
+    </div>
+
+    <form id="form" novalidate>
+      <input id="email" type="email" dir="ltr" autocomplete="email" data-i18n-placeholder="login.email">
+      <div class="row" style="flex-wrap:nowrap;align-items:center">
+        <input id="password" type="password" dir="ltr" autocomplete="current-password" data-i18n-placeholder="login.password">
+        <button type="button" id="eye" class="ghost" aria-label="show password" style="width:auto;flex:none">👁️</button>
+      </div>
+      <button type="submit" id="submit"></button>
+    </form>
+  </div>
+
+  <p id="err"></p>
+  <p id="ok"></p>
+
+  <script type="module">
+    import "./js/nav.js";
+    import { t, applyTranslations } from "./js/i18n.js";
+    import { signIn, signUp } from "./js/auth.js";
+
+    applyTranslations();
+    const $ = (id) => document.getElementById(id);
+    let mode = "signin";
+
+    // تبديل بين الدخول وإنشاء حساب
+    function setMode(next) {
+      mode = next;
+      document.querySelectorAll(".tabs .tab").forEach((b) =>
+        b.classList.toggle("active", b.dataset.mode === mode));
+      $("submit").textContent = t(mode === "signin" ? "login.signin" : "login.signup");
+      $("password").autocomplete = mode === "signin" ? "current-password" : "new-password";
+      $("err").textContent = "";
+      $("ok").textContent = "";
+    }
+    document.querySelectorAll(".tabs .tab").forEach((b) => {
+      b.onclick = () => setMode(b.dataset.mode);
+    });
+
+    // إظهار/إخفاء الباسورد
+    $("eye").onclick = () => {
+      const show = $("password").type === "password";
+      $("password").type = show ? "text" : "password";
+      $("eye").textContent = show ? "🙈" : "👁️";
+    };
+
+    // Enter أو الزرار الاتنين بيعملوا submit
+    $("form").onsubmit = async (e) => {
+      e.preventDefault();
+      $("err").textContent = "";
+      $("ok").textContent = "";
+      const email = $("email").value.trim();
+      const password = $("password").value;
+      if (!email || !password) {
+        $("err").textContent = t("login.email") + " / " + t("login.password");
+        return;
+      }
+
+      $("submit").disabled = true;
+      try {
+        if (mode === "signin") {
+          const { error } = await signIn(email, password);
+          if (error) throw error;
+          location.href = "index.html";
+        } else {
+          const { error } = await signUp(email, password);
+          if (error) throw error;
+          $("ok").textContent = t("login.created");
+          $("password").value = "";
+        }
+      } catch (err) {
+        $("err").textContent = err.message;
+      } finally {
+        $("submit").disabled = false;
+      }
+    };
+
+    setMode("signin");
+    $("email").focus();
+  </script>
+</body>
+</html>

@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>⚡</text></svg>">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>معمل المشاريع</title>
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/roadmap.css">
+  <link rel="stylesheet" href="css/pages.css">
+</head>
+<body>
+  <div id="nav"></div>
+  <h1>معمل المشاريع</h1>
+  <p>المشروع بيتعلم منه وهو شغال، مش بس لما يخلص. سجّل قراراتك ومشاكلك أول بأول.</p>
+  <p id="err"></p>
+  <p id="ok"></p>
+
+  <div class="grid mini">
+    <div class="card"><strong id="nActive">0</strong><small>شغّالة</small></div>
+    <div class="card"><strong id="nPaused">0</strong><small>متوقفة</small></div>
+    <div class="card"><strong id="nDone">0</strong><small>مكتملة</small></div>
+  </div>
+
+  <div class="tabs">
+    <button class="tab active" data-tab="open">مشاريعي</button>
+    <button class="tab" data-tab="portfolio">معرض أعمالي</button>
+    <button class="tab" data-tab="add">مشروع جديد</button>
+  </div>
+
+  <div id="tab-open"><div id="list" class="stack"></div></div>
+  <div id="tab-portfolio" hidden><div id="portfolio" class="stack"></div></div>
+
+  <div id="tab-add" hidden>
+    <div class="card">
+      <div class="fields">
+        <input id="name" class="full" placeholder="اسم المشروع">
+        <textarea id="description" class="text full" rows="2" placeholder="الوصف"></textarea>
+        <textarea id="objective" class="text full" rows="2" placeholder="الهدف"></textarea>
+        <label>النوع <select id="kind"></select></label>
+        <label>الصعوبة <select id="difficulty"></select></label>
+        <label>التصنيف <input id="category" placeholder="web, backend, data..."></label>
+        <label>تاريخ البداية <input id="start" type="date"></label>
+        <input id="tech" class="full" dir="ltr" placeholder="التقنيات مفصولة بفاصلة: java, postgres">
+        <input id="github" class="full" dir="ltr" placeholder="رابط GitHub (اختياري)">
+        <input id="demo" class="full" dir="ltr" placeholder="رابط Demo (اختياري)">
+      </div>
+      <b>المهارات المرتبطة</b>
+      <div id="skills" class="row"></div>
+      <div class="row"><button id="add">🚀 إنشاء المشروع</button></div>
+    </div>
+  </div>
+
+  <script type="module">
+    import "./js/nav.js";
+    import { requireUser } from "./js/auth.js";
+    import { ask } from "./js/dialog.js";
+    import { listSkills } from "./js/notes.service.js";
+    import { toDateStr } from "./js/analytics.service.js";
+    import {
+      listProjects, addProject, patchProject, deleteProject,
+      listProjectTasks, addProjectTask, setProjectTask, deleteProjectTask,
+      listEntries, addEntry, setEntryResolved, deleteEntry,
+    } from "./js/projects.service.js";
+
+    // ---------- helpers ----------
+    const $ = (id) => document.getElementById(id);
+    const el = (tag, text, cls) => {
+      const e = document.createElement(tag);
+      if (text !== undefined && text !== null) e.textContent = text;
+      if (cls) e.className = cls;
+      return e;
+    };
+    const safe = (fn) => async (...a) => {
+      try { $("err").textContent = ""; $("ok").textContent = ""; await fn(...a); }
+      catch (e) { $("err").textContent = e.message; $("err").scrollIntoView({ block: "nearest" }); }
+    };
+    const btn = (text, cls, fn) => {
+      const b = el("button", text, cls);
+      if (fn) b.onclick = safe(fn);
+      return b;
+    };
+    const row = (...kids) => { const r = el("div", null, "row"); r.append(...kids.filter(Boolean)); return r; };
+    const badge = (text) => el("span", text, "badge");
+    const card = (tone) => {
+      const c = el("div", null, "card task");
+      if (tone) c.dataset.tone = tone;
+      return c;
+    };
+    const labeled = (text, input) => { const l = el("label", text + " "); l.append(input); return l; };
+    const fill = (sel, obj) => { for (const [v, l] of Object.entries(obj)) sel.append(new Option(l, v)); };
+
+    const STAGES = { planning: "تخطيط", requirements: "متطلبات", architecture: "معمارية", design: "تصميم", development: "تطوير", testing: "اختبار", documentation: "توثيق", deployment: "نشر", maintenance: "صيانة" };
+    const KIND = { tutorial: "مشروع تعليمي (Tutorial)", independent: "مشروع مستقل", academic: "مشروع أكاديمي", production: "مشروع إنتاج" };
+    const STATUS = { active: "شغّال", paused: "متوقف", completed: "مكتمل" };
+    const ENTRY = { decision: "قرار تقني", issue: "مشكلة", dev_note: "ملاحظة تطوير", lesson: "درس مستفاد", test_result: "نتيجة اختبار" };
+    const LEVEL = { 1: "سهل", 2: "متوسط", 3: "صعب" };
+    const LEVEL_TONE = { 1: "low", 2: "mid", 3: "high" };
+    const TASK_STATE = { todo: "لسه", doing: "شغال", done: "تم" };
+    const TASK_ICON = { todo: "⬜", doing: "🔧", done: "✅" };
+
+    // ---------- روابط آمنة: http/https بس ----------
+    function linkTo(url, text) {
+      if (!url || !/^https?:\/\//i.test(url)) return null;
+      const a = el("a", text); a.href = url; a.target = "_blank"; a.rel = "noopener noreferrer";
+      return a;
+    }
+    const cleanUrl = (v) => {
+      v = v.trim();
+      if (!v) return null;
+      if (!/^https?:\/\//i.test(v)) throw new Error("الرابط لازم يبدأ بـ http:// أو https://");
+      return v;
+    };
+    const skillsOf = (p) => p.project_skills.map((x) => x.skills?.name_ar).filter(Boolean);
+
+    // ---------- تبويبات ----------
+    function showTab(name) {
+      document.querySelectorAll(".tabs .tab").forEach((t) =>
+        t.classList.toggle("active", t.dataset.tab === name));
+      for (const n of ["open", "portfolio", "add"]) $("tab-" + n).hidden = name !== n;
+    }
+    document.querySelectorAll(".tabs .tab").forEach((t) => {
+      t.onclick = () => showTab(t.dataset.tab);
+    });
+
+    // ---------- إنشاء مشروع ----------
+    $("add").onclick = safe(async () => {
+      const name = $("name").value.trim();
+      if (!name) throw new Error("اكتب اسم المشروع");
+      await addProject({
+        name, description: $("description").value || null, objective: $("objective").value || null,
+        kind: $("kind").value, difficulty: Number($("difficulty").value),
+        category: $("category").value.trim() || null,
+        tech_stack: $("tech").value.split(",").map((t) => t.trim()).filter(Boolean),
+        github_url: cleanUrl($("github").value), demo_url: cleanUrl($("demo").value),
+        start_date: $("start").value || null,
+      }, [...document.querySelectorAll("#skills input:checked")].map((i) => i.value));
+      for (const id of ["name", "description", "objective", "category", "tech", "github", "demo", "start"]) $(id).value = "";
+      document.querySelectorAll("#skills input").forEach((i) => { i.checked = false; });
+      await render();
+      showTab("open");
+      $("ok").textContent = "اتعمل المشروع ✅";
+    });
+
+    // ---------- تفاصيل مشروع ----------
+    async function detail(p, box) {
+      box.replaceChildren();
+
+      const stage = el("select"); fill(stage, STAGES); stage.value = p.stage;
+      stage.onchange = safe(async () => { await patchProject(p.id, { stage: stage.value }); await render(); });
+      const status = el("select"); fill(status, STATUS); status.value = p.status;
+      status.onchange = safe(async () => {
+        const f = { status: status.value };
+        if (status.value === "completed" && !p.end_date) f.end_date = toDateStr(new Date());
+        await patchProject(p.id, f);
+        await render();
+        if (status.value === "completed") $("ok").textContent = "المشروع اتنقل لمعرض أعمالك ✅";
+      });
+      box.append(row(labeled("المرحلة", stage), labeled("الحالة", status)));
+      if (p.description) box.append(el("div", "الوصف: " + p.description));
+      if (p.objective) box.append(el("div", "الهدف: " + p.objective));
+
+      // المهام
+      const tasks = el("div", null, "card stack");
+      tasks.append(el("b", "المهام"));
+      const tl = el("div", null, "stack");
+      const tTitle = el("input", null, "full"); tTitle.placeholder = "مهمة جديدة";
+      const tPri = el("select");
+      tPri.append(new Option("أولوية عالية", 1), new Option("متوسطة", 2), new Option("منخفضة", 3));
+      tPri.value = "2";
+      const tDue = el("input"); tDue.type = "date";
+      const loadTasks = safe(async () => {
+        tl.replaceChildren();
+        const rows = await listProjectTasks(p.id);
+        if (!rows.length) { tl.append(el("div", "مفيش مهام لسه.", "empty")); return; }
+        for (const t of rows) {
+          const r = row(el("span", `${TASK_ICON[t.status]} ${t.title}`), t.due_date && badge(t.due_date));
+          for (const [s, l] of Object.entries(TASK_STATE)) {
+            const b = btn(l, t.status === s ? null : "ghost", async () => { await setProjectTask(t.id, s); await loadTasks(); });
+            if (t.status === s) b.disabled = true;
+            r.append(b);
+          }
+          // "حذف" بضغطتين من details.js
+          r.append(btn("حذف", "remove", async () => { await deleteProjectTask(t.id); await loadTasks(); }));
+          tl.append(r);
+        }
+      });
+      const tForm = el("div", null, "fields");
+      tForm.append(tTitle, tPri, tDue, btn("➕ إضافة مهمة", null, async () => {
+        if (!tTitle.value.trim()) throw new Error("اكتب اسم المهمة");
+        await addProjectTask(p.id, tTitle.value.trim(), Number(tPri.value), tDue.value);
+        tTitle.value = ""; tDue.value = "";
+        await loadTasks();
+      }));
+      tasks.append(tl, tForm);
+      box.append(tasks);
+      await loadTasks();
+
+      // القرارات والمشاكل والدروس
+      const log = el("div", null, "card stack");
+      log.append(el("b", "قرارات ومشاكل ودروس ونتايج اختبار"));
+      const eList = el("div", null, "stack");
+      const eType = el("select"); fill(eType, ENTRY);
+      const eTitle = el("input", null, "full"); eTitle.placeholder = "العنوان";
+      const eBody = el("textarea", null, "text full"); eBody.rows = 2; eBody.placeholder = "التفاصيل";
+      const loadEntries = safe(async () => {
+        eList.replaceChildren();
+        const rows = await listEntries(p.id);
+        if (!rows.length) { eList.append(el("div", "مفيش حاجة متسجلة لسه.", "empty")); return; }
+        for (const e of rows) {
+          const isIssue = e.entry_type === "issue";
+          const c = card(isIssue ? (e.resolved ? "low" : "high") : "info");
+          c.append(row(badge(ENTRY[e.entry_type]), el("b", `${isIssue ? (e.resolved ? "✅ " : "❌ ") : ""}${e.title}`)));
+          if (e.body) c.append(el("div", e.body));
+          c.append(row(
+            isIssue && btn(e.resolved ? "افتحها تاني" : "اتحلت ✅", "ghost", async () => {
+              await setEntryResolved(e.id, !e.resolved); await loadEntries();
+            }),
+            btn("حذف", "remove", async () => { await deleteEntry(e.id); await loadEntries(); }),
+          ));
+          eList.append(c);
+        }
+      });
+      const eForm = el("div", null, "fields");
+      eForm.append(eType, eTitle, eBody, btn("➕ إضافة", null, async () => {
+        if (!eTitle.value.trim()) throw new Error("اكتب عنوان");
+        await addEntry(p.id, eType.value, eTitle.value.trim(), eBody.value);
+        eTitle.value = ""; eBody.value = "";
+        await loadEntries();
+      }));
+      log.append(eList, eForm);
+      box.append(log);
+      await loadEntries();
+    }
+
+    // ---------- العرض ----------
+    const render = safe(async () => {
+      const all = await listProjects();
+      $("nActive").textContent = all.filter((p) => p.status === "active").length;
+      $("nPaused").textContent = all.filter((p) => p.status === "paused").length;
+      $("nDone").textContent = all.filter((p) => p.status === "completed").length;
+
+      // المعرض
+      const pf = $("portfolio");
+      pf.replaceChildren();
+      const done = all.filter((p) => p.status === "completed");
+      if (!done.length) pf.append(el("div", "لسه مفيش مشاريع مكتملة. أول ما تقفل مشروع هيظهر هنا.", "empty"));
+      for (const p of done) {
+        const c = card("low");
+        c.append(el("b", p.name));
+        c.append(row(badge(KIND[p.kind]), ...p.tech_stack.map(badge), ...skillsOf(p).map(badge)));
+        if (p.description) c.append(el("div", p.description));
+        c.append(row(linkTo(p.github_url, "🐙 GitHub"), linkTo(p.demo_url, "🌐 Demo")));
+        pf.append(c);
+      }
+
+      // الشغالة والمتوقفة
+      const list = $("list");
+      list.replaceChildren();
+      const open = all.filter((p) => p.status !== "completed");
+      if (!open.length) {
+        list.append(el("div", "مفيش مشاريع شغالة. ابدأ واحد من تبويب \"مشروع جديد\".", "empty"));
+        return;
+      }
+      for (const p of open) {
+        const c = card(LEVEL_TONE[p.difficulty]);
+        c.append(el("b", p.name));
+        c.append(row(
+          badge(KIND[p.kind]), badge(LEVEL[p.difficulty]),
+          badge("المرحلة: " + STAGES[p.stage]), badge(STATUS[p.status]),
+          ...p.tech_stack.map(badge),
+        ));
+        const box = el("div", null, "stack");
+        c.append(row(
+          btn("التفاصيل", "ghost", async () => {
+            if (box.children.length) box.replaceChildren(); else await detail(p, box);
+          }),
+          linkTo(p.github_url, "🐙 GitHub"),
+          btn("🗑️ حذف", "remove", async () => {
+            if (!(await ask(`تمسح "${p.name}" بكل مهامه وسجلاته؟`, { ok: "أيوه، امسحه", danger: true }))) return;
+            await deleteProject(p.id);
+            await render();
+          }),
+        ), box);
+        list.append(c);
+      }
+    });
+
+    // ---------- init ----------
+    async function init() {
+      fill($("kind"), KIND); $("kind").value = "independent";
+      fill($("difficulty"), LEVEL); $("difficulty").value = "2";
+      const skills = await listSkills();
+      if (!skills.length) $("skills").append(el("div", "مفيش مهارات لسه.", "empty"));
+      for (const s of skills) {
+        const cb = el("input"); cb.type = "checkbox"; cb.value = s.id;
+        const l = el("label", " " + s.name_ar); l.prepend(cb);
+        $("skills").append(l);
+      }
+      await render();
+    }
+
+    if (await requireUser()) safe(init)();
+  </script>
+</body>
+</html>

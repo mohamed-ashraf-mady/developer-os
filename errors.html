@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>⚡</text></svg>">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>دفتر الأخطاء</title>
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/roadmap.css">
+  <link rel="stylesheet" href="css/pages.css">
+</head>
+<body>
+  <div id="nav"></div>
+  <h1>دفتر الأخطاء</h1>
+  <p>الخطأ المتكرر مش حكم عليك، هو بس إشارة لحاجة تستاهل مراجعة.</p>
+  <p id="err"></p>
+  <p id="ok"></p>
+
+  <div class="grid mini">
+    <div class="card"><strong id="nAll">0</strong><small>أخطاء</small></div>
+    <div class="card"><strong id="nOpen">0</strong><small>لسه ماتحلتش</small></div>
+    <div class="card"><strong id="nRep">0</strong><small>متكررة ومفتوحة</small></div>
+  </div>
+
+  <div class="tabs">
+    <button class="tab active" data-tab="list">أخطائي</button>
+    <button class="tab" data-tab="add">خطأ جديد</button>
+  </div>
+
+  <div id="tab-list">
+    <div class="card">
+      <div class="fields">
+        <select id="fLang"></select>
+        <select id="fCat"></select>
+        <select id="fSkill"></select>
+        <select id="fStatus">
+          <option value="">كل الحالات</option>
+          <option value="open">لسه ماتحلش</option>
+          <option value="resolved">اتحل</option>
+        </select>
+        <label><input id="fRep" type="checkbox"> المتكرر بس</label>
+      </div>
+      <small id="summary"></small>
+    </div>
+    <div id="list" class="stack"></div>
+  </div>
+
+  <div id="tab-add" hidden>
+    <div class="card">
+      <div class="fields">
+        <input id="title" class="full" placeholder="عنوان الخطأ">
+        <label>اللغة <input id="language" dir="ltr" placeholder="java, sql, ..."></label>
+        <label>النوع <input id="category" dir="ltr" placeholder="syntax, logic, concept"></label>
+        <input id="msg" class="full" dir="ltr" placeholder="رسالة الخطأ">
+        <textarea id="cause" class="text full" rows="2" placeholder="السبب الحقيقي"></textarea>
+        <textarea id="fix" class="text full" rows="2" placeholder="الحل الصح"></textarea>
+        <label>المهارة <select id="skill"></select></label>
+        <label>الدرس <select id="lesson"></select></label>
+        <textarea id="code" class="full" rows="5" placeholder="الكود"></textarea>
+        <button id="add">💾 حفظ الخطأ</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    import "./js/nav.js";
+    import { requireUser } from "./js/auth.js";
+    import { undoBar } from "./js/undo.js";
+    import {
+      listErrors, addError, updateError, repeatError, resolveError, reopenError,
+      scheduleDelete, undoDelete, UNDO_MS, filterErrors, repeatedBySkill,
+    } from "./js/errors.service.js";
+    import { listSkills } from "./js/notes.service.js";
+    import { listLessons } from "./js/lessons.service.js";
+
+    // ---------- helpers ----------
+    const $ = (id) => document.getElementById(id);
+    const el = (tag, text, cls) => {
+      const e = document.createElement(tag);
+      if (text !== undefined && text !== null) e.textContent = text;
+      if (cls) e.className = cls;
+      return e;
+    };
+    const safe = (fn) => async (...a) => {
+      try { $("err").textContent = ""; $("ok").textContent = ""; await fn(...a); }
+      catch (e) { $("err").textContent = e.message; $("err").scrollIntoView({ block: "nearest" }); }
+    };
+    const btn = (text, cls, fn) => {
+      const b = el("button", text, cls);
+      if (fn) b.onclick = safe(fn);
+      return b;
+    };
+    const row = (...kids) => { const r = el("div", null, "row"); r.append(...kids.filter(Boolean)); return r; };
+    const badge = (text) => el("span", text, "badge");
+    const card = (tone) => {
+      const c = el("div", null, "card task");
+      if (tone) c.dataset.tone = tone;
+      return c;
+    };
+    const labeled = (text, input) => { const l = el("label", text + " "); l.append(input); return l; };
+    const code = (text) => { const p = el("pre", text); p.dir = "ltr"; return p; };
+
+    let all = [];
+    let skills = [];
+    let lessons = [];
+
+    // ---------- تبويبات ----------
+    function showTab(name) {
+      document.querySelectorAll(".tabs .tab").forEach((t) =>
+        t.classList.toggle("active", t.dataset.tab === name));
+      $("tab-list").hidden = name !== "list";
+      $("tab-add").hidden = name !== "add";
+    }
+    document.querySelectorAll(".tabs .tab").forEach((t) => {
+      t.onclick = () => showTab(t.dataset.tab);
+    });
+
+    // قايمة اللغات والأنواع من اللي كتبته فعلًا
+    function fillDistinct(select, field, label) {
+      const cur = select.value;
+      select.replaceChildren(new Option(label, ""));
+      const seen = new Map();
+      for (const e of all) {
+        const v = (e[field] ?? "").trim();
+        if (v && !seen.has(v.toLowerCase())) seen.set(v.toLowerCase(), v);
+      }
+      [...seen.values()].sort().forEach((v) => select.append(new Option(v, v)));
+      select.value = [...seen.values()].includes(cur) ? cur : "";
+    }
+
+    const options = (select, items, none, label) => {
+      select.replaceChildren(new Option(none, ""));
+      for (const x of items) select.append(new Option(label(x), x.id));
+    };
+
+    // ---------- الإضافة ----------
+    $("add").onclick = safe(async () => {
+      if (!$("title").value.trim()) throw new Error("اكتب عنوان الخطأ");
+      await addError({
+        title: $("title").value.trim(),
+        language: $("language").value.trim() || null,
+        category: $("category").value.trim() || null,
+        error_message: $("msg").value.trim() || null,
+        root_cause: $("cause").value.trim() || null,
+        correct_solution: $("fix").value.trim() || null,
+        code_snippet: $("code").value || null,
+        skill_id: $("skill").value || null,
+        lesson_id: $("lesson").value || null,
+      });
+      for (const id of ["title", "language", "category", "msg", "cause", "fix", "code"]) $(id).value = "";
+      $("skill").value = $("lesson").value = "";
+      await load();
+      showTab("list");
+      $("ok").textContent = "اتسجل الخطأ ✅";
+    });
+
+    // ---------- فورم التعديل ----------
+    function editForm(e) {
+      const f = el("div", null, "fields");
+      const mk = (val, ph, cls, dir) => {
+        const i = el("input", null, cls); i.value = val ?? ""; i.placeholder = ph;
+        if (dir) i.dir = dir;
+        return i;
+      };
+      const area = (val, ph, rows, cls) => {
+        const t = el("textarea", null, cls); t.value = val ?? ""; t.placeholder = ph; t.rows = rows;
+        return t;
+      };
+      const title = mk(e.title, "العنوان", "full");
+      const lang = mk(e.language, "اللغة", null, "ltr");
+      const cat = mk(e.category, "النوع", null, "ltr");
+      const msg = mk(e.error_message, "رسالة الخطأ", "full", "ltr");
+      const cause = area(e.root_cause, "السبب", 2, "text full");
+      const fix = area(e.correct_solution, "الحل", 2, "text full");
+      const codeBox = area(e.code_snippet, "الكود", 5, "full");
+      const ss = el("select"); options(ss, skills, "بدون مهارة", (x) => x.name_ar); ss.value = e.skill_id ?? "";
+      const ls = el("select"); options(ls, lessons, "بدون درس", (x) => x.title_ar); ls.value = e.lesson_id ?? "";
+
+      f.append(title, labeled("اللغة", lang), labeled("النوع", cat), msg, cause, fix,
+        labeled("المهارة", ss), labeled("الدرس", ls), codeBox,
+        btn("💾 حفظ التعديل", null, async () => {
+          if (!title.value.trim()) throw new Error("العنوان مايبقاش فاضي");
+          await updateError(e.id, {
+            title: title.value.trim(), language: lang.value.trim() || null, category: cat.value.trim() || null,
+            error_message: msg.value.trim() || null, root_cause: cause.value.trim() || null,
+            correct_solution: fix.value.trim() || null, code_snippet: codeBox.value || null,
+            skill_id: ss.value || null, lesson_id: ls.value || null,
+          });
+          await load();
+          $("ok").textContent = "اتحفظ التعديل ✅";
+        }));
+      return f;
+    }
+
+    // ---------- العرض ----------
+    function render() {
+      $("nAll").textContent = all.length;
+      $("nOpen").textContent = all.filter((e) => !e.resolved).length;
+      $("nRep").textContent = all.filter((e) => !e.resolved && e.occurrences >= 2).length;
+
+      const list = filterErrors(all, {
+        language: $("fLang").value, category: $("fCat").value, skillId: $("fSkill").value,
+        status: $("fStatus").value, repeated: $("fRep").checked,
+      });
+      const rep = repeatedBySkill(all);
+      $("summary").textContent = `بيظهر ${list.length} من ${all.length}` +
+        (rep.length ? ` | متكرر ومفتوح حسب المهارة: ${rep.map(([k, v]) => `${k} (${v})`).join("، ")}` : "");
+
+      const box = $("list");
+      box.replaceChildren();
+      if (!list.length) {
+        box.append(el("div", all.length ? "مفيش أخطاء بالفلاتر دي." : "مفيش أخطاء مسجلة لسه.", "empty"));
+        return;
+      }
+
+      for (const e of list) {
+        const c = card(e.resolved ? "low" : e.occurrences >= 2 ? "high" : "mid");
+        c.append(el("b", `${e.resolved ? "✅" : "❌"} ${e.title}`));
+        c.append(row(
+          e.language && badge(e.language),
+          e.category && badge(e.category),
+          badge(`اتكرر ${e.occurrences} مرة`),
+          e.skill && badge(e.skill.name_ar || e.skill.name),
+          e.lesson && badge(e.lesson.title_ar),
+        ));
+        if (e.error_message) c.append(code(e.error_message));
+        if (e.root_cause) c.append(el("div", "السبب: " + e.root_cause));
+        if (e.correct_solution) c.append(el("div", "الحل: " + e.correct_solution));
+        if (e.code_snippet) c.append(code(e.code_snippet));
+
+        const box2 = el("div", null, "stack");
+        const act = (text, cls, fn) => btn(text, cls, async () => { await fn(); await load(); });
+        c.append(row(
+          act("🔁 حصل تاني", "ghost", () => repeatError(e)),
+          e.resolved
+            ? act("افتحه تاني", "ghost", () => reopenError(e.id))
+            : act("✅ اتحل", null, () => resolveError(e.id)),
+          btn("✏️ تعديل", "ghost", () => {
+            if (box2.children.length) box2.replaceChildren(); else box2.append(editForm(e));
+          }),
+          btn("🗑️ حذف", "remove", async () => {
+            scheduleDelete(e.id);
+            undoBar("اتمسح", UNDO_MS,
+              safe(async () => { undoDelete(e.id); await load(); }),
+              load);
+            await load();
+          }),
+        ), box2);
+        box.append(c);
+      }
+    }
+
+    const load = safe(async () => {
+      all = await listErrors();
+      fillDistinct($("fLang"), "language", "كل اللغات");
+      fillDistinct($("fCat"), "category", "كل الأنواع");
+      render();
+    });
+
+    for (const id of ["fLang", "fCat", "fSkill", "fStatus", "fRep"]) $(id).addEventListener("input", render);
+
+    // ---------- init ----------
+    async function init() {
+      [skills, lessons] = await Promise.all([listSkills(), listLessons()]);
+      options($("skill"), skills, "بدون مهارة", (x) => x.name_ar);
+      options($("lesson"), lessons, "بدون درس", (x) => x.title_ar);
+      options($("fSkill"), skills, "كل المهارات", (x) => x.name_ar);
+      await load();
+    }
+
+    if (await requireUser()) safe(init)();
+  </script>
+</body>
+</html>

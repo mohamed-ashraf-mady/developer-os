@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>⚡</text></svg>">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>الجلسات</title>
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/roadmap.css">
+  <link rel="stylesheet" href="css/pages.css">
+</head>
+<body>
+  <div id="nav"></div>
+  <h1>سجل الجلسات</h1>
+  <p>ده سجل للي حصل بس. مفيش عدّاد أيام ولا رسايل ذنب.</p>
+  <p id="err"></p>
+
+  <div class="grid mini">
+    <div class="card"><strong id="nCount">0</strong><small>جلسة</small></div>
+    <div class="card"><strong id="nMin">0</strong><small>دقيقة</small></div>
+    <div class="card"><strong id="nAvg">–</strong><small>متوسط الإنتاجية</small></div>
+  </div>
+
+  <div class="fields">
+    <select id="fType"></select>
+  </div>
+  <p><small id="note"></small></p>
+
+  <div class="stack" id="list"></div>
+
+  <script type="module">
+    import "./js/nav.js";
+    import { requireUser } from "./js/auth.js";
+    import { undoBar } from "./js/undo.js";
+    import { ACTIVITY_TYPES, listSessions, updateSession, scheduleDelete, undoDelete, UNDO_MS } from "./js/sessions.service.js";
+
+    const $ = (id) => document.getElementById(id);
+    function el(tag, text, className) {
+      const node = document.createElement(tag);
+      if (text != null) node.textContent = text;
+      if (className) node.className = className;
+      return node;
+    }
+    const safe = (fn) => async (...a) => {
+      try { $("err").textContent = ""; await fn(...a); }
+      catch (e) { $("err").textContent = e.message; }
+    };
+    function btn(text, fn, className) {
+      const b = el("button", text, className);
+      b.type = "button";
+      b.onclick = safe(fn);
+      return b;
+    }
+    function row(...nodes) {
+      const node = el("div", null, "row");
+      node.append(...nodes);
+      return node;
+    }
+    function badge(text, tone) {
+      const node = el("span", text, "badge");
+      if (tone) node.dataset.tone = tone;
+      return node;
+    }
+
+    const rateTone = (n) => (n >= 4 ? "low" : n === 3 ? "mid" : "info");
+
+    function editForm(s) {
+      const form = el("div", null, "fields");
+      const subject = el("input");
+      subject.value = s.subject ?? "";
+      subject.className = "full";
+      const type = el("select");
+      for (const [v, l] of Object.entries(ACTIVITY_TYPES)) type.add(new Option(l, v));
+      type.value = s.activity_type;
+      const rate = el("select");
+      rate.add(new Option("بدون تقييم", ""));
+      for (let i = 1; i <= 5; i++) rate.add(new Option(i + "/5", String(i)));
+      rate.value = s.productivity ?? "";
+      const notes = el("textarea", null, "text full");
+      notes.rows = 3;
+      notes.value = s.notes ?? "";
+      const save = btn("حفظ", async () => {
+        await updateSession(s.id, {
+          subject: subject.value,
+          activity_type: type.value,
+          productivity: rate.value === "" ? null : Number(rate.value),
+          notes: notes.value,
+        });
+        await render();
+      }, "full");
+      form.append(subject, type, rate, notes, save);
+      return form;
+    }
+
+    function sessionCard(s) {
+      const card = el("article", null, "card");
+      const head = row(el("h3", s.subject));
+      if (ACTIVITY_TYPES[s.activity_type]) head.append(badge(ACTIVITY_TYPES[s.activity_type], "info"));
+      const meta = row(...[
+        `📅 ${new Date(s.started_at).toLocaleString("ar-EG")}`,
+        s.duration_min != null && `⏱️ ${s.duration_min} دقيقة`,
+      ].filter(Boolean).map((t) => badge(t)));
+      if (s.productivity) meta.append(badge(`⚡ إنتاجية ${s.productivity}/5`, rateTone(s.productivity)));
+      card.append(head, meta);
+      if (s.notes) card.append(el("p", s.notes));
+
+      const box = el("div");
+      const edit = btn("تعديل", () => {
+        const open = box.children.length > 0;
+        box.replaceChildren();
+        if (!open) box.append(editForm(s));
+      }, "ghost");
+            const del = btn("🗑️ حذف", async () => {
+        scheduleDelete(s.id);
+        undoBar("اتمسحت", UNDO_MS,
+          safe(async () => { undoDelete(s.id); await render(); }),
+          render);
+        await render();
+      }, "remove");
+      
+      del.dataset.undo = "yes";
+      card.append(row(edit, del), box);
+      return card;
+    }
+
+    const render = safe(async () => {
+      const list = await listSessions({ type: $("fType").value });
+      const total = list.reduce((sum, s) => sum + (s.duration_min ?? 0), 0);
+      const rated = list.filter((s) => s.productivity);
+      $("nCount").textContent = list.length;
+      $("nMin").textContent = total;
+      $("nAvg").textContent = rated.length
+        ? (rated.reduce((a, s) => a + s.productivity, 0) / rated.length).toFixed(1)
+        : "–";
+      $("note").textContent = list.length ? "بيعرض آخر 100 جلسة." : "";
+      if (!list.length) {
+        $("list").replaceChildren(el("p", "مفيش جلسات.", "empty"));
+        return;
+      }
+      $("list").replaceChildren(...list.map(sessionCard));
+    });
+
+    const init = safe(async () => {
+      $("fType").add(new Option("كل الأنواع", ""));
+      for (const [v, l] of Object.entries(ACTIVITY_TYPES)) $("fType").add(new Option(l, v));
+      $("fType").onchange = render;
+      await render();
+    });
+
+    if (await requireUser()) init();
+  </script>
+</body>
+</html>

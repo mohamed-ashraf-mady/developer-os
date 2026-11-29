@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>⚡</text></svg>">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>المسار المهني</title>
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/roadmap.css">
+  <link rel="stylesheet" href="css/pages.css">
+</head>
+<body>
+  <div id="nav"></div>
+  <h1>المسار المهني</h1>
+  <p>المتطلبات تيجي من إعلانات وظايف حقيقية، والجاهزية بالدليل مش بالإحساس.</p>
+  <p id="err"></p>
+  <p id="ok"></p>
+
+  <div class="grid mini">
+    <div class="card"><strong id="nRoles">0</strong><small>أدوار مستهدفة</small></div>
+    <div class="card"><strong id="nMissing">0</strong><small>متطلبات ناقصة</small></div>
+    <div class="card"><strong id="nReady">0</strong><small>تجهيزات جاهزة</small></div>
+  </div>
+
+  <div class="tabs">
+    <button class="tab active" data-tab="roles">🎯 الأدوار المستهدفة</button>
+    <button class="tab" data-tab="items">🧰 تجهيزاتي المهنية</button>
+  </div>
+
+  <div id="tab-roles">
+    <div class="card">
+      <div class="fields">
+        <input id="roleTitle" class="full" dir="auto" placeholder="مثلًا: Junior Backend Developer">
+        <button id="addRole">➕ إضافة دور</button>
+      </div>
+    </div>
+    <div id="roles" class="stack"></div>
+  </div>
+
+  <div id="tab-items" hidden>
+    <div class="card">
+      <div class="fields">
+        <label>المجال <select id="area"></select></label>
+        <input id="itemTitle" class="full" placeholder="العنوان (مثلًا: أول نسخة من الـ CV)">
+        <input id="itemLink" class="full" dir="ltr" placeholder="رابط (اختياري) https://...">
+        <button id="addItem">➕ إضافة</button>
+      </div>
+    </div>
+    <div id="items" class="stack"></div>
+  </div>
+
+  <script type="module">
+    import "./js/nav.js";
+    import { requireUser } from "./js/auth.js";
+    import { ask } from "./js/dialog.js";
+    import { LEVELS } from "./js/skills.service.js";
+    import {
+      getRoles, addRole, addRequirement, listCareerItems,
+      addCareerItem, savePreparation, removeRow,
+    } from "./js/career.service.js";
+
+    // ---------- helpers ----------
+    const $ = (id) => document.getElementById(id);
+    const el = (tag, text, cls) => {
+      const e = document.createElement(tag);
+      if (text !== undefined && text !== null) e.textContent = text;
+      if (cls) e.className = cls;
+      return e;
+    };
+    const safe = (fn) => async (...a) => {
+      try { $("err").textContent = ""; $("ok").textContent = ""; await fn(...a); }
+      catch (e) { $("err").textContent = e.message; $("err").scrollIntoView({ block: "nearest" }); }
+    };
+    const btn = (text, cls, fn) => {
+      const b = el("button", text, cls);
+      if (fn) b.onclick = safe(fn);
+      return b;
+    };
+    const row = (...kids) => { const r = el("div", null, "row"); r.append(...kids.filter(Boolean)); return r; };
+    const badge = (text) => el("span", text, "badge");
+    const card = (tone) => {
+      const c = el("div", null, "card task");
+      if (tone) c.dataset.tone = tone;
+      return c;
+    };
+    const labeled = (text, input) => { const l = el("label", text + " "); l.append(input); return l; };
+    const select = (options, value) => {
+      const s = el("select");
+      for (const [key, label] of options) s.add(new Option(label, key));
+      if (value != null) s.value = value;
+      return s;
+    };
+    const input = (placeholder, value = "", cls) => {
+      const i = el("input", null, cls);
+      i.placeholder = placeholder;
+      i.value = value;
+      return i;
+    };
+    // روابط آمنة: http/https بس
+    function linkTo(url, text) {
+      if (!url || !/^https?:\/\//i.test(url)) return null;
+      const a = el("a", text); a.href = url; a.target = "_blank"; a.rel = "noopener noreferrer";
+      return a;
+    }
+
+    const STATUS = { not_started: "لسه", preparing: "بجهّز", ready: "جاهز" };
+    const STATUS_TONE = { not_started: null, preparing: "mid", ready: "low" };
+    const AREAS = {
+      cv: "CV", linkedin: "LinkedIn", github: "GitHub", portfolio: "معرض الأعمال",
+      english: "الإنجليزي", remote: "الشغل عن بعد", communication: "التواصل المهني",
+    };
+
+    // ---------- تبويبات ----------
+    function showTab(name) {
+      document.querySelectorAll(".tabs .tab").forEach((t) =>
+        t.classList.toggle("active", t.dataset.tab === name));
+      $("tab-roles").hidden = name !== "roles";
+      $("tab-items").hidden = name !== "items";
+    }
+    document.querySelectorAll(".tabs .tab").forEach((t) => {
+      t.onclick = () => showTab(t.dataset.tab);
+    });
+
+    // ---------- الحالة والدليل ----------
+    function preparation(table, r, refresh) {
+      const box = el("div", null, "fields");
+      const status = select(Object.entries(STATUS), r.status);
+      const evidence = input("الدليل: إيه اللي يثبت ده؟", r.evidence_note ?? "", "full");
+      box.append(labeled("الحالة", status), evidence, btn("💾 حفظ", "ghost", async () => {
+        await savePreparation(table, r.id, status.value, evidence.value);
+        await refresh();
+        $("ok").textContent = "اتحفظ ✅";
+      }));
+      return box;
+    }
+
+    // ---------- الأدوار ----------
+    const renderRoles = safe(async () => {
+      const { roles, skills } = await getRoles();
+      $("nRoles").textContent = roles.length;
+      $("nMissing").textContent = roles.reduce((n, r) => n + r.role_requirements.filter((x) => !x.met).length, 0);
+
+      const box = $("roles");
+      box.replaceChildren();
+      if (!roles.length) {
+        box.append(el("div", "ضيف أول دور عايز توصله.", "empty"));
+        return;
+      }
+
+      for (const role of roles) {
+        const reqs = role.role_requirements;
+        const missing = reqs.filter((r) => !r.met).length;
+        const c = card(!reqs.length ? "info" : missing ? "mid" : "low");
+        c.append(el("b", "🎯 " + role.title));
+        c.append(row(
+          badge(`${reqs.length} متطلب`),
+          reqs.length && badge(missing ? `ناقص ${missing}` : "كل المتطلبات متحققة ✅"),
+        ));
+        if (!reqs.length) c.append(el("div", "ضيف المتطلبات من إعلانات وظائف حقيقية.", "empty"));
+
+        // المتطلبات
+        const list = el("div", null, "stack");
+        for (const r of reqs) {
+          const rc = card(r.met ? "low" : "high");
+          if (r.skill) {
+            const now = r.skill.latest ? LEVELS[r.skill.level] : "لسه ماتقيّمتش";
+            rc.append(el("b", `${r.met ? "✅" : "❌"} ${r.skill.name_ar}`));
+            rc.append(row(badge(`المطلوب: ${LEVELS[r.required_level]}`), badge(`الحالي: ${now}`)));
+            rc.append(el("div", `الدليل: ${r.skill.latest?.evidence_note ?? "مفيش. قيّم المهارة من صفحة المهارات."}`));
+          } else {
+            rc.append(el("b", `${r.met ? "✅" : "❌"} ${r.title}`));
+            rc.append(preparation("role_requirements", r, renderRoles));
+          }
+          // "حذف" بضغطتين من details.js
+          rc.append(row(btn("حذف", "remove", async () => {
+            await removeRow("role_requirements", r.id);
+            await renderRoles();
+          })));
+          list.append(rc);
+        }
+        c.append(list);
+
+        // إضافة متطلب
+        const skill = select([["", "متطلب تاني (اكتبه)"], ...skills.map((s) => [s.id, s.name_ar])]);
+        const level = select([1, 2, 3, 4, 5].map((n) => [n, LEVELS[n]]), 3);
+        const title = input("المتطلب (لو مش مهارة)", "", "full");
+        const syncForm = () => {
+          title.hidden = !!skill.value;
+          levelLabel.hidden = !skill.value;
+        };
+        const levelLabel = labeled("المستوى المطلوب", level);
+        skill.onchange = syncForm;
+
+        const form = el("div", null, "fields");
+        form.append(labeled("المهارة", skill), levelLabel, title, btn("➕ إضافة متطلب", null, async () => {
+          if (!skill.value && !title.value.trim()) throw new Error("اختار مهارة أو اكتب المتطلب");
+          await addRequirement(role.id, {
+            skillId: skill.value, level: Number(level.value), title: title.value,
+          });
+          await renderRoles();
+          $("ok").textContent = "اتضاف المتطلب ✅";
+        }));
+        syncForm();
+
+        const details = el("details");
+        details.append(el("summary", "إضافة متطلب"), form);
+        c.append(details);
+
+        c.append(row(btn("🗑️ حذف الدور", "remove", async () => {
+          if (!(await ask(`تمسح دور "${role.title}" بكل متطلباته؟`, { ok: "أيوه، امسحه", danger: true }))) return;
+          await removeRow("target_roles", role.id);
+          await renderRoles();
+        })));
+        box.append(c);
+      }
+    });
+
+    // ---------- التجهيزات ----------
+    const renderItems = safe(async () => {
+      const list = await listCareerItems();
+      $("nReady").textContent = list.filter((i) => i.status === "ready").length;
+
+      const box = $("items");
+      box.replaceChildren();
+      if (!list.length) {
+        box.append(el("div", "مفيش حاجة لسه. مثلًا: كتابة أول نسخة من الـ CV.", "empty"));
+        return;
+      }
+
+      for (const item of list) {
+        const c = card(STATUS_TONE[item.status]);
+        c.append(el("b", item.title));
+        c.append(row(badge(AREAS[item.area] ?? item.area), badge(STATUS[item.status]), linkTo(item.link, "🔗 الرابط")));
+        if (item.evidence_note) c.append(el("div", "الدليل: " + item.evidence_note));
+        c.append(preparation("career_items", item, renderItems));
+        c.append(row(btn("🗑️ حذف", "remove", async () => {
+          if (!(await ask(`تمسح "${item.title}"؟`, { ok: "أيوه، امسحه", danger: true }))) return;
+          await removeRow("career_items", item.id);
+          await renderItems();
+        })));
+        box.append(c);
+      }
+    });
+
+    // ---------- الإضافة ----------
+    $("addRole").onclick = safe(async () => {
+      if (!$("roleTitle").value.trim()) throw new Error("اكتب اسم الدور");
+      await addRole($("roleTitle").value);
+      $("roleTitle").value = "";
+      await renderRoles();
+      $("ok").textContent = "اتضاف الدور ✅";
+    });
+    $("roleTitle").onkeydown = (e) => { if (e.key === "Enter") $("addRole").click(); };
+
+    $("addItem").onclick = safe(async () => {
+      const link = $("itemLink").value.trim();
+      if (!$("itemTitle").value.trim()) throw new Error("اكتب العنوان");
+      if (link && !/^https?:\/\//i.test(link)) throw new Error("الرابط لازم يبدأ بـ http:// أو https://");
+      await addCareerItem({ area: $("area").value, title: $("itemTitle").value, link });
+      $("itemTitle").value = $("itemLink").value = "";
+      await renderItems();
+      $("ok").textContent = "اتضاف ✅";
+    });
+
+    // ---------- init ----------
+    async function init() {
+      for (const [v, l] of Object.entries(AREAS)) $("area").add(new Option(l, v));
+      await Promise.all([renderRoles(), renderItems()]);
+    }
+
+    if (await requireUser()) safe(init)();
+  </script>
+</body>
+</html>

@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>⚡</text></svg>">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>الاعتماديات والربط</title>
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/roadmap.css">
+  <link rel="stylesheet" href="css/pages.css">
+</head>
+<body>
+  <div id="nav"></div>
+  <h1>الاعتماديات والربط</h1>
+  <p id="err"></p>
+  <p id="ok"></p>
+
+  <div class="tabs">
+    <button class="tab active" data-tab="topic">موضوع</button>
+    <button class="tab" data-tab="skill">مهارة</button>
+  </div>
+
+  <div id="tab-topic">
+    <div class="card stack">
+      <div class="fields">
+        <label for="topic">اختار الموضوع</label>
+        <select id="topic"></select>
+      </div>
+    </div>
+
+    <div class="card stack">
+      <b>محتاج قبله</b>
+      <div id="topicPre" class="stack"></div>
+      <div class="fields">
+        <select id="topicPreAdd"></select>
+      </div>
+      <div class="row"><button id="addTopicPre">إضافة اعتمادية</button></div>
+    </div>
+
+    <div class="card stack">
+      <b>مهاراته</b>
+      <div id="topicSkills" class="stack"></div>
+      <div class="fields">
+        <select id="topicSkillAdd"></select>
+      </div>
+      <div class="row"><button id="addTopicSkill">ربط مهارة</button></div>
+    </div>
+  </div>
+
+  <div id="tab-skill" hidden>
+    <div class="card stack">
+      <div class="fields">
+        <label for="skill">اختار المهارة</label>
+        <select id="skill"></select>
+      </div>
+    </div>
+
+    <div class="card stack">
+      <b>محتاجة قبلها</b>
+      <div id="skillPre" class="stack"></div>
+      <div class="fields">
+        <select id="skillPreAdd"></select>
+      </div>
+      <div class="row"><button id="addSkillPre">إضافة اعتمادية</button></div>
+    </div>
+  </div>
+
+  <script type="module">
+    import "./js/nav.js";
+    import { requireUser } from "./js/auth.js";
+    import { LEVELS } from "./js/skills.service.js";
+    import { getLinkData, addLink, removeLink } from "./js/links.service.js";
+
+    // ---------- helpers ----------
+    const $ = (id) => document.getElementById(id);
+    const el = (tag, text, cls) => {
+      const e = document.createElement(tag);
+      if (text !== undefined && text !== null) e.textContent = text;
+      if (cls) e.className = cls;
+      return e;
+    };
+    const safe = (fn) => async (...a) => {
+      try { $("err").textContent = ""; $("ok").textContent = ""; await fn(...a); }
+      catch (e) { $("err").textContent = e.message; $("err").scrollIntoView({ block: "nearest" }); }
+    };
+    const btn = (text, cls, fn) => {
+      const b = el("button", text, cls);
+      if (fn) b.onclick = safe(fn);
+      return b;
+    };
+
+    let data;
+
+    // ---------- تبويبات ----------
+    function showTab(name) {
+      document.querySelectorAll(".tabs .tab").forEach((t) =>
+        t.classList.toggle("active", t.dataset.tab === name));
+      $("tab-topic").hidden = name !== "topic";
+      $("tab-skill").hidden = name !== "skill";
+    }
+    document.querySelectorAll(".tabs .tab").forEach((t) => {
+      t.onclick = () => showTab(t.dataset.tab);
+    });
+
+    // ---------- نصوص ----------
+    const topicLabel = (t) => `${t.track.name} / ${t.modules.name} / ${t.name}`;
+    const topicDone = (t) => ["completed", "mastered"].includes(t.status);
+    const topicText = (t) => `${topicDone(t) ? "✅" : "❌"} ${topicLabel(t)}`;
+    const skillText = (s) => `${s.name_ar} | ${s.latest ? LEVELS[s.level] : "لسه ماتقيّمتش"}`;
+
+    // ---------- عرض القوايم ----------
+    function renderList(listId, table, links, targetKey, items, text) {
+      const box = $(listId);
+      box.replaceChildren();
+      if (!links.length) { box.append(el("div", "مفيش ربط لسه.", "empty")); return; }
+      for (const link of links) {
+        const item = items.find((x) => x.id === link[targetKey]);
+        if (!item) continue;
+        const r = el("div", null, "row");
+        r.append(el("span", text(item)));
+        if (link.user_id) {
+          // details.js بيطلب ضغطتين لأي زرار بيبدأ بـ "حذف"
+          r.append(btn("حذف", "remove", async () => {
+            await removeLink(table, link.id);
+            await load();
+          }));
+        }
+        box.append(r);
+      }
+    }
+
+    function render() {
+      const topicId = $("topic").value;
+      const skillId = $("skill").value;
+      renderList("topicPre", "topic_prerequisites",
+        data.topicPre.filter((l) => l.item_id === topicId),
+        "prerequisite_id", data.topics, topicText);
+      renderList("topicSkills", "topic_skills",
+        data.topicSkills.filter((l) => l.topic_id === topicId),
+        "skill_id", data.skills, skillText);
+      renderList("skillPre", "skill_prerequisites",
+        data.skillPre.filter((l) => l.item_id === skillId),
+        "prerequisite_id", data.skills, skillText);
+    }
+
+    function fill(id, items, label) {
+      const select = $(id);
+      const old = select.value;
+      select.replaceChildren(...items.map((x) => new Option(label(x), x.id)));
+      if (items.some((x) => x.id === old)) select.value = old;
+    }
+
+    const load = safe(async () => {
+      data = await getLinkData();
+      for (const id of ["topic", "topicPreAdd"]) fill(id, data.topics, topicLabel);
+      for (const id of ["topicSkillAdd", "skill", "skillPreAdd"]) {
+        fill(id, data.skills, (s) => s.name_ar);
+      }
+      render();
+    });
+
+    // ---------- الإضافة ----------
+    const onAdd = (buttonId, table, getRow) => {
+      $(buttonId).onclick = safe(async () => {
+        await addLink(table, getRow());
+        await load();
+        $("ok").textContent = "اتضاف الربط ✅";
+      });
+    };
+
+    onAdd("addTopicPre", "topic_prerequisites",
+      () => ({ item_id: $("topic").value, prerequisite_id: $("topicPreAdd").value }));
+    onAdd("addTopicSkill", "topic_skills",
+      () => ({ topic_id: $("topic").value, skill_id: $("topicSkillAdd").value }));
+    onAdd("addSkillPre", "skill_prerequisites",
+      () => ({ item_id: $("skill").value, prerequisite_id: $("skillPreAdd").value }));
+
+    $("topic").onchange = render;
+    $("skill").onchange = render;
+
+    // ---------- init ----------
+    if (await requireUser()) load();
+  </script>
+</body>
+</html>

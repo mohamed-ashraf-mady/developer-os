@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>⚡</text></svg>">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>الاختبارات المعرفية</title>
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/roadmap.css">
+  <link rel="stylesheet" href="css/pages.css">
+</head>
+<body>
+  <div id="nav"></div>
+  <h1>الاختبارات المعرفية</h1>
+  <p>الاختبار بيدّيك دليل، مش مستوى. لو فتحت الشرح قبل ما تسلّم، المحاولة بتتسجّل "بعد ما شفت الحل" ومابتتحسبش مستقلة.</p>
+  <p id="err"></p>
+  <p id="ok"></p>
+
+  <div id="listView">
+    <div class="tabs">
+      <button class="tab active" data-tab="mine">اختباراتي</button>
+      <button class="tab" data-tab="import">استيراد اختبار</button>
+    </div>
+
+    <div id="tab-mine">
+      <div id="counters" class="grid mini"></div>
+      <div id="list" class="stack"></div>
+    </div>
+
+    <div id="tab-import" hidden>
+      <div class="card">
+        <details>
+          <summary>📋 الصيغة الصح + برومبت للـ AI</summary>
+          <pre id="tplShow" dir="ltr"></pre>
+          <div class="row">
+            <button type="button" id="copyTpl" class="ghost">نسخ القالب</button>
+            <button type="button" id="copyPrompt" class="ghost">نسخ برومبت الـ AI</button>
+          </div>
+        </details>        
+        <div class="fields">
+          <textarea id="json" class="text full" rows="10" dir="ltr" placeholder='{"title": "...", "questions": [...]}'></textarea>
+          <label>المهارة <select id="importSkill"></select></label>
+          <button id="import">📥 استيراد</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="runView" hidden></div>
+
+  <script type="module">
+    import "./js/nav.js";
+    import { requireUser } from "./js/auth.js";
+    import { ask } from "./js/dialog.js";
+    import {
+      DIMENSIONS, QUESTION_TYPES, isIndependentAttempt,
+      parseAssessmentJson, importAssessment, listAssessments, getAssessment,
+      listAttempts, startAttempt, submitAttempt, archiveAssessment,
+    } from "./js/assessments.service.js";
+    import { listSkills } from "./js/notes.service.js";
+
+    // ---------- helpers ----------
+    const $ = (id) => document.getElementById(id);
+    const el = (tag, text, cls) => {
+      const e = document.createElement(tag);
+      if (text !== undefined && text !== null) e.textContent = text;
+      if (cls) e.className = cls;
+      return e;
+    };
+    const safe = (fn) => async (...a) => {
+      try { $("err").textContent = ""; $("ok").textContent = ""; await fn(...a); }
+      catch (e) { $("err").textContent = e.message; $("err").scrollIntoView({ block: "nearest" }); }
+    };
+    const btn = (text, cls, fn) => {
+      const b = el("button", text, cls);
+      if (fn) b.onclick = safe(fn);
+      return b;
+    };
+    const row = (...kids) => { const r = el("div", null, "row"); r.append(...kids.filter(Boolean)); return r; };
+    const badge = (text) => el("span", text, "badge");
+    const card = (tone) => {
+      const c = el("div", null, "card task");
+      if (tone) c.dataset.tone = tone;
+      return c;
+    };
+
+    const LEVEL = { 1: "سهل", 2: "متوسط", 3: "صعب" };
+    const LEVEL_TONE = { 1: "low", 2: "mid", 3: "high" };
+    const HELP_LABEL = { none: "بدون مساعدة", hint: "بتلميح", solution: "بعد ما شفت الحل", copied: "نسخت" };
+
+    // ---------- تبويبات ----------
+    function showTab(name) {
+      document.querySelectorAll("#listView .tab").forEach((t) =>
+        t.classList.toggle("active", t.dataset.tab === name));
+      $("tab-mine").hidden = name !== "mine";
+      $("tab-import").hidden = name !== "import";
+    }
+    document.querySelectorAll("#listView .tab").forEach((t) => {
+      t.onclick = () => showTab(t.dataset.tab);
+    });
+
+    // ---------- القايمة ----------
+    const renderList = safe(async () => {
+      const all = await listAssessments();
+
+      const counters = $("counters");
+      counters.replaceChildren();
+      const independent = all.reduce((n, a) => n + a.attempts.filter(isIndependentAttempt).length, 0);
+      const totalAttempts = all.reduce((n, a) => n + a.attempts.length, 0);
+      for (const [label, value] of [
+        ["اختبارات", all.length],
+        ["محاولات", totalAttempts],
+        ["محاولات مستقلة", independent],
+      ]) {
+        const m = el("div", null, "card");
+        m.append(el("strong", String(value)), el("small", label));
+        counters.append(m);
+      }
+
+      const list = $("list");
+      list.replaceChildren();
+      if (!all.length) {
+        list.append(el("div", "مفيش اختبارات لسه. افتح تبويب الاستيراد والصق JSON.", "empty"));
+        return;
+      }
+
+      for (const a of all) {
+        const c = card(LEVEL_TONE[a.difficulty]);
+        c.append(el("b", a.title));
+
+        const skillName = a.skill?.name_ar || a.skill?.name || "بدون مهارة";
+        c.append(row(
+          badge(LEVEL[a.difficulty]),
+          badge(`${a.questionCount} سؤال`),
+          badge(a.time_limit_min ? `${a.time_limit_min} دقيقة` : "بدون وقت"),
+          badge(skillName),
+        ));
+
+        c.append(el("div", a.last
+          ? `آخر محاولة: ${a.last.score_pct}% (${HELP_LABEL[a.last.help_used]}) | عدد المحاولات: ${a.attempts.length}`
+          : "لسه ماحليتهوش"));
+        if (a.description) c.append(el("div", a.description));
+
+        const box = el("div", null, "stack");
+        const start = btn("▶️ ابدأ", null, () => runAssessment(a.id));
+        const hist = btn("المحاولات", "ghost", async () => {
+          if (box.children.length) { box.replaceChildren(); return; }
+          const rows = await listAttempts(a.id);
+          if (!rows.length) { box.append(el("div", "مفيش محاولات.", "empty")); return; }
+          for (const r of rows) {
+            box.append(row(
+              badge(new Date(r.submitted_at).toLocaleDateString("ar-EG")),
+              badge(`${r.score_pct}%`),
+              badge(HELP_LABEL[r.help_used]),
+              badge(`${r.duration_min ?? "-"} دقيقة`),
+              badge(isIndependentAttempt(r) ? "مستقلة ✅" : "غير مستقلة"),
+            ));
+            if (r.reflection) box.append(el("div", "تأمل: " + r.reflection));
+          }
+        });
+        const arch = btn("🗑️ أرشفة", "remove", async () => {
+          if (!(await ask("أرشفة الاختبار؟ محاولاتك القديمة هتفضل محفوظة.", { ok: "أرشفة", danger: true }))) return;
+          await archiveAssessment(a.id);
+          await renderList();
+        });
+        c.append(row(start, hist, arch), box);
+        list.append(c);
+      }
+    });
+
+    // ---------- الاستيراد ----------
+    $("import").onclick = safe(async () => {
+      const parsed = parseAssessmentJson($("json").value);
+      await importAssessment(parsed, $("importSkill").value || null);
+      $("json").value = "";
+      $("importSkill").value = "";
+      await renderList();
+      showTab("mine");
+      $("ok").textContent = "تم استيراد الاختبار ✅";
+    });
+
+    // ---------- حل الاختبار ----------
+    async function runAssessment(id) {
+      const assessment = await getAssessment(id);
+      if (!assessment.questions.length) throw new Error("الاختبار ده مالوش أسئلة");
+      const attempt = await startAttempt(id);
+
+      const answers = {};
+      let helpUsed = "none";
+      let finished = false;
+
+      const view = $("runView");
+      view.replaceChildren();
+      $("listView").hidden = true;
+      view.hidden = false;
+      window.scrollTo({ top: 0, behavior: "smooth" });
+
+      const back = async () => {
+        view.hidden = true;
+        $("listView").hidden = false;
+        await renderList();
+      };
+
+      const head = card();
+      head.append(el("b", assessment.title));
+      if (assessment.time_limit_min) {
+        head.append(el("div", `الوقت المقترح: ${assessment.time_limit_min} دقيقة (للتنظيم بس، مفيش قفل تلقائي).`));
+      }
+      view.append(head);
+
+      assessment.questions.forEach((q, i) => {
+        const box = card("info");
+        box.append(el("b", `${i + 1}. ${q.question_text}`));
+        box.append(row(badge(QUESTION_TYPES[q.question_type]), badge(DIMENSIONS[q.dimension])));
+
+        const multi = q.question_type === "multiple";
+        const opts = el("div", null, "stack");
+        for (const o of q.options) {
+          const input = el("input");
+          input.type = multi ? "checkbox" : "radio";
+          input.name = "q_" + q.id;
+          input.onchange = () => {
+            const cur = answers[q.id] ?? [];
+            answers[q.id] = multi
+              ? (input.checked ? [...cur, o.id] : cur.filter((x) => x !== o.id))
+              : [o.id];
+          };
+          const label = el("label", " " + o.option_text);
+          label.prepend(input);
+          opts.append(label);
+        }
+        box.append(opts);
+
+        if (q.explanation) {
+          const expBox = el("div");
+          const showExp = btn("💡 اعرض الشرح", "ghost", async () => {
+            if (expBox.children.length) { expBox.replaceChildren(); return; }
+            if (!(await ask("لو فتحت الشرح قبل التسليم، المحاولة هتتسجّل \"بعد ما شفت الحل\". تكمّل؟", { ok: "اعرض الشرح" }))) return;
+            helpUsed = "solution";
+            expBox.append(el("div", q.explanation));
+          });
+          box.append(showExp, expBox);
+        }
+        view.append(box);
+      });
+
+      const refl = el("textarea", null, "text full");
+      refl.rows = 2;
+      refl.placeholder = "تأمل (اختياري): إيه اللي كان صعب؟";
+      const result = el("div", null, "stack");
+
+      const submit = btn("✅ تسليم", null, async () => {
+        if (finished) return;
+        const unanswered = assessment.questions.filter((q) => !(answers[q.id]?.length)).length;
+        if (unanswered && !(await ask(`فيه ${unanswered} سؤال من غير إجابة وهيتحسبوا غلط. تسلّم؟`, { ok: "تسليم" }))) return;
+        const g = await submitAttempt(attempt, assessment, answers, { helpUsed, reflection: refl.value });
+        finished = true;
+        submit.disabled = true;
+        cancel.textContent = "↩️ رجوع";
+        showResult(g);
+        result.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+      const cancel = btn("إلغاء", "ghost", async () => {
+        if (!finished && !(await ask("الخروج من غير تسليم؟ المحاولة مش هتتحسب.", { ok: "خروج" }))) return;
+        await back();
+      });
+
+      function showResult(g) {
+        result.replaceChildren();
+        const c = card(g.scorePct >= 70 ? "low" : g.scorePct >= 40 ? "mid" : "high");
+        c.append(el("b", `النتيجة: ${g.correct} من ${g.total} (${g.scorePct}%)`));
+        c.append(el("div", helpUsed === "none"
+          ? "المحاولة دي مستقلة، فبتتحسب دليل."
+          : "اتسجّلت \"بعد ما شفت الحل\"، فمش بتتحسب دليل مستقل."));
+        for (const [dim, v] of Object.entries(g.byDimension)) {
+          const note = v.total < 3 ? " (عدد قليل، مش دليل كفاية)" : "";
+          c.append(el("div", `${DIMENSIONS[dim]}: ${v.correct} من ${v.total}${note}`));
+        }
+        result.append(c);
+
+        result.append(el("b", "المراجعة"));
+        assessment.questions.forEach((q, i) => {
+          const r = g.rows.find((x) => x.question_id === q.id);
+          const chosen = q.options.filter((o) => r.selected_option_ids.includes(o.id)).map((o) => o.option_text);
+          const right = q.options.filter((o) => o.is_correct).map((o) => o.option_text);
+          const d = card(r.is_correct ? "low" : "high");
+          d.append(el("div", `${i + 1}. ${r.is_correct ? "✅" : "❌"} إجابتك: ${chosen.join("، ") || "—"}`));
+          if (!r.is_correct) d.append(el("div", "الصح: " + right.join("، ")));
+          if (q.explanation) d.append(el("div", "الشرح: " + q.explanation));
+          result.append(d);
+        });
+      }
+
+      view.append(refl, row(submit, cancel), result);
+    }
+
+    // ---------- قالب الاستيراد ----------
+    const TEMPLATE = `{
+  "title": "عنوان الاختبار",
+  "description": "وصف قصير",
+  "difficulty": 2,
+  "time_limit_min": 15,
+  "questions": [
+    {
+      "question": "نص السؤال؟",
+      "options": ["الاختيار الأول", "الاختيار التاني", "الاختيار التالت", "الاختيار الرابع"],
+      "answer": 2,
+      "explanation": "ليه ده الصح"
+    }
+  ]
+}`;
+    const AI_PROMPT = `اكتبلي اختبار بصيغة JSON فقط، من غير أي شرح قبله أو بعده ومن غير علامات الكود.
+الشكل بالظبط:
+${TEMPLATE}
+القواعد:
+- answer هو رقم الاختيار الصح بدايةً من 1. لو أكتر من إجابة صح اكتبها قايمة زي [1,3].
+- كل سؤال من 2 لـ 8 اختيارات، واكتب explanation لكل سؤال.
+- difficulty رقم 1 أو 2 أو 3 بس.
+- اختياري: "dimension" لكل سؤال، من: conceptual, practical, problem_solving, independent_exec, retention.
+- اختياري: "type": true_false للأسئلة صح/غلط (اختيارين بس).
+- مفاتيح الـ JSON تفضل بالإنجليزي، والنصوص بالعربي. استخدم " عادية.
+عدد الأسئلة: [اكتب العدد]
+الموضوع: [اكتب موضوع الاختبار]`;
+
+    $("tplShow").textContent = TEMPLATE;
+    const copy = (text, msg) => safe(async () => {
+      await navigator.clipboard.writeText(text);
+      $("ok").textContent = msg;
+    });
+    $("copyTpl").onclick = copy(TEMPLATE, "اتنسخ القالب ✅");
+    $("copyPrompt").onclick = copy(AI_PROMPT, "اتنسخ البرومبت ✅");
+
+    // ---------- init ----------
+    async function init() {
+      $("importSkill").append(new Option("المهارة من الـ JSON (أو بدون)", ""));
+      const skills = await listSkills();
+      for (const s of skills) $("importSkill").append(new Option(s.name_ar, s.id));
+      await renderList();
+    }
+
+    if (await requireUser()) safe(init)();
+  </script>
+</body>
+</html>

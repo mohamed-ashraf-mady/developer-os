@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>التحليلات</title>
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/roadmap.css">
+  <link rel="stylesheet" href="css/pages.css">
+</head>
+<body>
+  <div id="nav"></div>
+  <h1>التحليلات والمراجعة الأسبوعية</h1>
+  <p>الأرقام هنا وصف لاللي حصل، مش حكم عليك. الهدف تشوف الصورة وتقرر الأسبوع الجاي.</p>
+  <p id="err"></p>
+  <p id="ok"></p>
+
+  <div class="tabs">
+    <button class="tab active" data-tab="report">📊 التقرير</button>
+    <button class="tab" data-tab="milestones">🏆 الإنجازات</button>
+  </div>
+
+  <!-- ===== التقرير ===== -->
+  <div id="tab-report">
+    <div class="card">
+      <div class="row" id="periods">
+        <button class="ghost" data-period="thisWeek">الأسبوع ده</button>
+        <button class="ghost" data-period="lastWeek">الأسبوع اللي فات</button>
+        <button class="ghost" data-period="thisMonth">الشهر ده</button>
+        <button class="ghost" data-period="lastMonth">الشهر اللي فات</button>
+      </div>
+      <div class="fields">
+        <label>من <input type="date" id="from"></label>
+        <label>إلى <input type="date" id="to"></label>
+        <button id="show">🔍 عرض</button>
+        <button id="export" class="ghost" disabled>📄 تصدير التقرير</button>
+      </div>
+      <small id="status"></small>
+    </div>
+
+    <div class="grid mini">
+      <div class="card"><strong id="nTime">0</strong><small>ساعات مذاكرة</small></div>
+      <div class="card"><strong id="nSessions">0</strong><small>جلسات</small></div>
+      <div class="card"><strong id="nDays">0</strong><small>أيام فيها مذاكرة</small></div>
+    </div>
+
+    <div id="report" class="grid"></div>
+
+    <div id="weekly" class="card" hidden>
+      <h3>📝 مراجعتي الأسبوعية</h3>
+      <div class="fields">
+        <textarea class="text full" id="wins" rows="3" placeholder="إيه اللي مشي كويس؟"></textarea>
+        <textarea class="text full" id="difficulties" rows="3" placeholder="إيه اللي كان صعب؟"></textarea>
+        <textarea class="text full" id="nextFocus" rows="3" placeholder="أولوياتي الأسبوع الجاي"></textarea>
+        <button id="saveWeek">💾 حفظ المراجعة</button>
+      </div>
+      <small id="weekStatus"></small>
+    </div>
+  </div>
+
+  <!-- ===== الإنجازات ===== -->
+  <div id="tab-milestones" hidden>
+    <div class="card">
+      <div class="fields">
+        <input id="mTitle" class="full" placeholder="عنوان الإنجاز اللي عايز توصله">
+        <input id="mDesc" class="full" placeholder="وصف (اختياري)">
+        <label>تاريخ مستهدف (اختياري) <input type="date" id="mTarget"></label>
+        <button id="addM">➕ إضافة إنجاز</button>
+      </div>
+    </div>
+    <div id="milestones" class="stack"></div>
+  </div>
+
+  <script type="module">
+    import "./js/nav.js";
+    import { requireUser } from "./js/auth.js";
+    import { ask } from "./js/dialog.js";
+    import { LEVELS } from "./js/skills.service.js";
+    import {
+      getReport, getWeekRange, getMonthRange, getWeeklyReview, saveWeeklyReview,
+      listMilestones, addMilestone, achieveMilestone, deleteMilestone,
+    } from "./js/analytics.service.js";
+
+    // ---------- helpers ----------
+    const $ = (id) => document.getElementById(id);
+    const el = (tag, text, cls) => {
+      const e = document.createElement(tag);
+      if (text !== undefined && text !== null) e.textContent = text;
+      if (cls) e.className = cls;
+      return e;
+    };
+    const safe = (fn) => async (...a) => {
+      try { $("err").textContent = ""; $("ok").textContent = ""; await fn(...a); }
+      catch (e) { $("err").textContent = e.message; $("err").scrollIntoView({ block: "nearest" }); }
+    };
+    const btn = (text, cls, fn) => {
+      const b = el("button", text, cls);
+      if (fn) b.onclick = safe(fn);
+      return b;
+    };
+    const row = (...kids) => { const r = el("div", null, "row"); r.append(...kids.filter(Boolean)); return r; };
+    const badge = (text) => el("span", text, "badge");
+    const card = (tone) => {
+      const c = el("div", null, "card task");
+      if (tone) c.dataset.tone = tone;
+      return c;
+    };
+
+    let current = null;
+    let requestId = 0;
+
+    const time = (min) => `${Math.floor(min / 60)} ساعة و${min % 60} دقيقة`;
+    const TASK_STATUS = { todo: "للتنفيذ", doing: "شغالة", done: "خلصت", postponed: "مؤجلة" };
+
+    // ---------- تبويبات ----------
+    function showTab(name) {
+      document.querySelectorAll(".tabs .tab").forEach((t) =>
+        t.classList.toggle("active", t.dataset.tab === name));
+      $("tab-report").hidden = name !== "report";
+      $("tab-milestones").hidden = name !== "milestones";
+    }
+    document.querySelectorAll(".tabs .tab").forEach((t) => {
+      t.onclick = () => showTab(t.dataset.tab);
+    });
+
+    // ---------- أقسام التقرير (نفسها بتتعرض وبتتصدّر) ----------
+    function buildSections(r) {
+      const { study, learning, reviews, exercises, errors, projects } = r;
+      const projectNames = new Map(projects.progressed.map((p) => [p.id, p.name]));
+      const maxDay = Math.max(1, ...Object.values(study.byDay));
+
+      return [
+        {
+          title: "⏱️ وقت المذاكرة",
+          empty: "مفيش جلسات منتهية في الفترة دي. ابدأ جلسة من الرئيسية.",
+          lines: study.sessions ? [
+            `الإجمالي: ${time(study.totalMin)} في ${study.sessions} جلسة`,
+            `أيام فيها مذاكرة: ${study.activeDays}`,
+            study.avgProductivity === null
+              ? "مفيش تقييمات تركيز"
+              : `متوسط التركيز: ${study.avgProductivity.toFixed(1)} من 5`,
+            ...Object.entries(study.bySubject).map(([name, min]) => `${name}: ${time(min)}`),
+          ] : [],
+        },
+        {
+          title: "📅 النشاط اليومي",
+          empty: "مفيش نشاط مذاكرة متسجل.",
+          lines: Object.entries(study.byDay).map(([day, min]) =>
+            ({ text: `${day}: ${time(min)}`, value: min, max: maxDay })),
+        },
+        {
+          title: "✅ المهام اللي خلصت",
+          empty: "مفيش مهام خلصت في الفترة دي.",
+          lines: r.tasksDone.map((t) => t.title),
+        },
+        {
+          title: "🗺️ التقدم في المنهج",
+          empty: "مفيش تغيير متسجل في المواضيع أو الموديولات.",
+          lines: learning.topicsDone || learning.modulesDone || learning.needsReview ? [
+            `مواضيع خلصت: ${learning.topicsDone}`,
+            `موديولات خلصت: ${learning.modulesDone}`,
+            `محتاج مراجعة: ${learning.needsReview}`,
+          ] : [],
+        },
+        {
+          title: "🔁 أداء المراجعات",
+          empty: "مفيش مراجعات متسجلة في الفترة دي.",
+          lines: reviews.total ? [
+            `عدد المراجعات: ${reviews.total}`,
+            `نسيت: ${reviews.forgot} | صعب: ${reviews.hard} | كويس: ${reviews.good} | سهل: ${reviews.easy}`,
+          ] : [],
+        },
+        {
+          title: "💻 التمارين",
+          empty: "مفيش محاولات. جرّب تمرين من معمل التمارين.",
+          lines: exercises.attempts ? [
+            `المحاولات: ${exercises.attempts} | الناجحة: ${exercises.successes}`,
+            `باستقلالية: ${exercises.independent} | بمساعدة: ${exercises.assisted}`,
+            `نسبة نجاح المحاولات: ${Math.round(exercises.successRate * 100)}%`,
+          ] : [],
+        },
+        {
+          title: "🎯 تقييمات المهارات",
+          empty: "مفيش تقييمات جديدة في الفترة دي.",
+          lines: r.skills.map((s) => {
+            const name = s.skill?.name_ar || s.skill?.name_en || s.skill?.name || "مهارة";
+            const change = s.previous === null
+              ? `أول تقييم، المستوى ${LEVELS[s.current]}`
+              : `من ${LEVELS[s.previous]} لـ ${LEVELS[s.current]}`;
+            return `${name}: ${change} | أضعف بُعد: ${s.weakest}`;
+          }),
+        },
+        {
+          title: "🐞 الأخطاء",
+          empty: "مفيش أخطاء متسجلة في الفترة دي.",
+          lines: errors.added || errors.resolved || errors.repeated.length ? [
+            `أخطاء جديدة: ${errors.added} | اتحلت: ${errors.resolved}`,
+            ...errors.repeated.map((e) => `${e.title}: اتكرر ${e.count} مرة`),
+          ] : [],
+        },
+        {
+          title: "🚀 المشاريع",
+          empty: "مفيش نشاط في المشاريع.",
+          lines: [
+            ...projects.progressed.map((p) => `${p.name} (المرحلة: ${p.stage})`),
+            ...projects.entries.map((e) =>
+              `${projectNames.get(e.project_id) ?? "مشروع"} | ${e.entry_type}: ${e.title}`),
+            ...Object.entries(projects.taskStatus).map(([status, count]) =>
+              `مهام بقت "${TASK_STATUS[status] ?? status}": ${count}`),
+          ],
+        },
+        {
+          title: "🏆 إنجازات الفترة",
+          empty: "مفيش إنجازات متحققة في الفترة دي.",
+          lines: r.milestones.map((m) => `${m.achieved_at}: ${m.title} (الدليل: ${m.evidence_note})`),
+        },
+      ];
+    }
+
+    function renderSections(sections) {
+      const box = $("report");
+      box.replaceChildren();
+      for (const section of sections) {
+        const c = card(section.lines.length ? "info" : null);
+        c.append(el("b", section.title));
+        const list = el("div", null, "stack");
+        if (!section.lines.length) list.append(el("div", section.empty, "empty"));
+        for (const line of section.lines) {
+          list.append(el("div", line.text ?? line));
+          if (line.max) {
+            const bar = el("progress");
+            bar.max = line.max;
+            bar.value = line.value;
+            list.append(bar);
+          }
+        }
+        c.append(list);
+        box.append(c);
+      }
+    }
+
+    function setCounters(study) {
+      $("nTime").textContent = study ? (study.totalMin / 60).toFixed(1) : "0";
+      $("nSessions").textContent = study?.sessions ?? 0;
+      $("nDays").textContent = study?.activeDays ?? 0;
+    }
+
+    function markPeriod(name) {
+      document.querySelectorAll("#periods button").forEach((b) =>
+        b.classList.toggle("ghost", b.dataset.period !== name));
+    }
+
+    // ---------- تحميل التقرير ----------
+    const loadReport = safe(async ({ from, to }, period = null) => {
+      const id = ++requestId;
+      markPeriod(period);
+      current = null;
+      $("export").disabled = true;
+      $("weekly").hidden = true;
+      $("report").replaceChildren();
+      $("weekStatus").textContent = "";
+      setCounters(null);
+      $("from").value = from;
+      $("to").value = to;
+      $("status").textContent = "⏳ بيحمّل...";
+      try {
+        const report = await getReport(from, to);
+        if (id !== requestId) return;
+        current = { report, sections: buildSections(report) };
+        setCounters(report.study);
+        renderSections(current.sections);
+        $("export").disabled = false;
+
+        // المراجعة الأسبوعية بتظهر بس لو الفترة أسبوع كامل
+        const week = getWeekRange(new Date(`${from}T00:00`));
+        if (week.from !== from || week.to !== to) return;
+        const saved = await getWeeklyReview(from);
+        if (id !== requestId) return;
+        $("wins").value = saved?.wins ?? "";
+        $("difficulties").value = saved?.difficulties ?? "";
+        $("nextFocus").value = saved?.next_focus ?? "";
+        $("weekStatus").textContent = saved ? "فيه مراجعة محفوظة للأسبوع ده." : "لسه ماحفظتش مراجعة للأسبوع ده.";
+        $("weekly").hidden = false;
+      } finally {
+        if (id === requestId) $("status").textContent = "";
+      }
+    });
+
+    const daysAgo = (n) => { const d = new Date(); d.setDate(d.getDate() - n); return d; };
+    const monthsAgo = (n) => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth() - n, 1); };
+    const PERIODS = {
+      thisWeek: () => getWeekRange(),
+      lastWeek: () => getWeekRange(daysAgo(7)),
+      thisMonth: () => getMonthRange(),
+      lastMonth: () => getMonthRange(monthsAgo(1)),
+    };
+    document.querySelectorAll("#periods button").forEach((b) => {
+      b.onclick = () => loadReport(PERIODS[b.dataset.period](), b.dataset.period);
+    });
+    $("show").onclick = () => loadReport({ from: $("from").value, to: $("to").value });
+
+    // ---------- التصدير ----------
+    $("export").onclick = safe(async () => {
+      const { report, sections } = current;
+      const parts = [`# تقرير Developer OS من ${report.from} إلى ${report.to}`];
+      for (const s of sections) {
+        const body = s.lines.length
+          ? s.lines.map((l) => `- ${l.text ?? l}`).join("\n")
+          : s.empty;
+        parts.push(`## ${s.title}\n${body}`);
+      }
+      if (!$("weekly").hidden) {
+        parts.push(`## مراجعتي\nاللي مشي كويس: ${$("wins").value}\nالصعوبات: ${$("difficulties").value}\nالأولويات: ${$("nextFocus").value}`);
+      }
+      const link = el("a");
+      link.href = URL.createObjectURL(new Blob([parts.join("\n\n")], { type: "text/markdown;charset=utf-8" }));
+      link.download = `report-${report.from}-${report.to}.md`;
+      link.click();
+      URL.revokeObjectURL(link.href);
+      $("ok").textContent = "اتنزل التقرير ✅";
+    });
+
+    // ---------- حفظ المراجعة ----------
+    $("saveWeek").onclick = safe(async () => {
+      if (!current) return;
+      await saveWeeklyReview({
+        weekStart: current.report.from,
+        wins: $("wins").value.trim() || null,
+        difficulties: $("difficulties").value.trim() || null,
+        nextFocus: $("nextFocus").value.trim() || null,
+        snapshot: current.sections,
+      });
+      $("weekStatus").textContent = "فيه مراجعة محفوظة للأسبوع ده.";
+      $("ok").textContent = "اتحفظت المراجعة ✅";
+    });
+
+    // ---------- الإنجازات ----------
+    const renderMilestones = safe(async () => {
+      const list = await listMilestones();
+      const box = $("milestones");
+      box.replaceChildren();
+      if (!list.length) {
+        box.append(el("div", "مفيش إنجازات لسه. ضيف أول هدف عايز توصله.", "empty"));
+        return;
+      }
+
+      for (const m of list) {
+        const c = card(m.achieved_at ? "low" : "info");
+        c.append(el("b", `${m.achieved_at ? "✅" : "🎯"} ${m.title}`));
+        c.append(row(
+          m.achieved_at && badge(`اتحقق: ${m.achieved_at}`),
+          !m.achieved_at && m.target_date && badge(`المستهدف: ${m.target_date}`),
+        ));
+        if (m.description) c.append(el("div", m.description));
+        if (m.achieved_at) c.append(el("div", "الدليل: " + m.evidence_note));
+
+        const actions = row();
+        if (!m.achieved_at) {
+          const evidence = el("input", null, "full");
+          evidence.placeholder = "الدليل: إيه اللي يثبت إنك وصلت؟ (10 حروف على الأقل)";
+          c.append(evidence);
+          actions.append(btn("✅ اتحقق", null, async () => {
+            await achieveMilestone(m.id, { evidence: evidence.value });
+            await renderMilestones();
+            $("ok").textContent = "مبروك، اتسجل الإنجاز ✅";
+          }));
+        }
+        actions.append(btn("🗑️ حذف", "remove", async () => {
+          if (!(await ask(`تمسح "${m.title}"؟`, { ok: "أيوه، امسحه", danger: true }))) return;
+          await deleteMilestone(m.id);
+          await renderMilestones();
+        }));
+        c.append(actions);
+        box.append(c);
+      }
+    });
+
+    $("addM").onclick = safe(async () => {
+      if (!$("mTitle").value.trim()) throw new Error("اكتب عنوان الإنجاز");
+      await addMilestone({
+        title: $("mTitle").value,
+        description: $("mDesc").value.trim() || null,
+        targetDate: $("mTarget").value,
+      });
+      for (const id of ["mTitle", "mDesc", "mTarget"]) $(id).value = "";
+      await renderMilestones();
+      $("ok").textContent = "اتضاف الإنجاز ✅";
+    });
+
+    // ---------- init ----------
+    async function init() {
+      await Promise.all([
+        renderMilestones(),
+        loadReport(getWeekRange(), "thisWeek"),
+      ]);
+    }
+
+    if (await requireUser()) safe(init)();
+  </script>
+</body>
+</html>

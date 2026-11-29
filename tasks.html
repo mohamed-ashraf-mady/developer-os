@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>المهام</title>
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/roadmap.css">
+  <link rel="stylesheet" href="css/pages.css">
+</head>
+<body>
+  <div id="nav"></div>
+  <h1>المهام</h1>
+  <p>التأجيل عادي ومفيش عدّاد ولا ذنب. المهمة المؤجلة بترجع لوحدها يوم ما التاريخ يجي.</p>
+  <p id="err"></p>
+
+  <div class="grid mini">
+    <div class="card"><strong id="nActive">0</strong><small>مهامي</small></div>
+    <div class="card"><strong id="nLater">0</strong><small>مؤجلة</small></div>
+    <div class="card"><strong id="nDone">0</strong><small>آخر المنجز</small></div>
+  </div>
+
+  <div class="card">
+    <div class="fields">
+      <input id="title" class="full" placeholder="هتعمل إيه؟ اكتب ودوس Enter">
+      <select id="priority"></select>
+      <button id="add">➕ إضافة</button>
+    </div>
+    <details>
+      <summary>تفاصيل أكتر</summary>
+      <div class="fields">
+        <label>ميعاد التسليم <input id="due" type="date"></label>
+        <label>هبدأ فيها <input id="sched" type="date"></label>
+        <select id="lesson"></select>
+        <select id="project"></select>
+        <select id="skill"></select>
+        <textarea id="notes" class="text full" rows="2" placeholder="ملاحظات"></textarea>
+      </div>
+    </details>
+  </div>
+
+  <div class="tabs">
+    <button type="button" data-tab="active">✅ مهامي</button>
+    <button type="button" data-tab="later">⏳ مؤجلة</button>
+    <button type="button" data-tab="done">🏁 اتخلصت</button>
+  </div>
+  <section class="tab" id="tab-active">
+    <input id="find" placeholder="🔍 دوّر في مهامك">
+    <div class="stack" id="list"></div>
+  </section>
+  <section class="tab" id="tab-later"><div class="stack" id="postponed"></div></section>
+  <section class="tab" id="tab-done"><div class="stack" id="done"></div></section>
+
+  <script type="module">
+    import "./js/nav.js";
+    import { requireUser } from "./js/auth.js";
+    import { undoBar } from "./js/undo.js";
+    import {
+      PRIORITIES, STATUSES, listTasks, listPostponed, listDone, addTask, updateTask,
+      completeTask, reopenTask, postponeTask, daysFromNow, scheduleDelete, undoDelete, UNDO_MS,
+    } from "./js/tasks.service.js";
+    import { listSkills } from "./js/notes.service.js";
+    import { listLessons } from "./js/lessons.service.js";
+    import { supabase } from "./js/supabase.js";
+
+    const $ = (id) => document.getElementById(id);
+    function el(tag, text, className) {
+      const node = document.createElement(tag);
+      if (text != null) node.textContent = text;
+      if (className) node.className = className;
+      return node;
+    }
+    const safe = (fn) => async (...a) => {
+      try { $("err").textContent = ""; await fn(...a); }
+      catch (e) { $("err").textContent = e.message; }
+    };
+    function btn(text, fn, className) {
+      const b = el("button", text, className);
+      b.type = "button";
+      b.onclick = safe(fn);
+      return b;
+    }
+    function row(...nodes) {
+      const node = el("div", null, "row");
+      node.append(...nodes);
+      return node;
+    }
+    function badge(text, tone) {
+      const node = el("span", text, "badge");
+      if (tone) node.dataset.tone = tone;
+      return node;
+    }
+    function field(text, input) {
+      const label = el("label", text);
+      label.append(input);
+      return label;
+    }
+    function input(type, value) {
+      const node = el("input");
+      node.type = type;
+      node.value = value ?? "";
+      return node;
+    }
+    function fillSelect(select, items, none, label, current) {
+      select.add(new Option(none, ""));
+      for (const x of items) select.add(new Option(label(x), x.id));
+      select.value = current ?? "";
+      return select;
+    }
+
+    let skills = [], lessons = [], projects = [], active = [];
+
+    const toneOf = (priority) => {
+      const label = PRIORITIES[priority] ?? "";
+      if (/عالي|عاجل|مرتفع|high/i.test(label)) return "high";
+      if (/متوسط|عادي|medium/i.test(label)) return "mid";
+      if (/منخفض|واطي|قليل|low/i.test(label)) return "low";
+      return "";
+    };
+    const localDay = (offset) => {
+      const d = new Date();
+      d.setDate(d.getDate() + offset);
+      const two = (n) => String(n).padStart(2, "0");
+      return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+    };
+    const dayName = (v) => (v === localDay(0) ? "النهارده" : v === localDay(1) ? "بكرة" : v);
+
+    function editForm(t) {
+      const form = el("div", null, "fields");
+      const title = input("text", t.title);
+      title.className = "full";
+      const pr = el("select");
+      for (const [v, label] of Object.entries(PRIORITIES)) pr.add(new Option(label, v));
+      pr.value = String(t.priority);
+      const st = el("select");
+      for (const [v, label] of Object.entries(STATUSES)) {
+        if (v !== "done" && v !== "postponed") st.add(new Option(label, v));
+      }
+      st.value = t.status === "doing" ? "doing" : "todo";
+      const due = input("date", t.due_date);
+      const sched = input("date", t.scheduled_date);
+      const notes = el("textarea", null, "text full");
+      notes.rows = 2;
+      notes.value = t.notes ?? "";
+      const ls = fillSelect(el("select"), lessons, "بدون درس", (x) => x.title_ar, t.lesson_id);
+      const ps = fillSelect(el("select"), projects, "بدون مشروع", (x) => x.name, t.project_id);
+      const ss = fillSelect(el("select"), skills, "بدون مهارة", (x) => x.name_ar, t.skill_id);
+      const save = btn("حفظ", async () => {
+        await updateTask(t.id, {
+          title: title.value, priority: Number(pr.value), status: st.value,
+          due_date: due.value || null, scheduled_date: sched.value || null,
+          notes: notes.value.trim() || null,
+          lesson_id: ls.value || null, project_id: ps.value || null, skill_id: ss.value || null,
+        });
+        await render();
+      }, "full");
+      form.append(title, pr, st, field("ميعاد التسليم", due), field("هبدأ فيها", sched), ls, ps, ss, notes, save);
+      return form;
+    }
+
+    function postponeForm(t) {
+      const form = el("div", null, "fields");
+      const later = async (date) => { await postponeTask(t.id, date); await render(); };
+      const date = input("date");
+      form.append(
+        btn("بكرة", () => later(daysFromNow(1)), "ghost"),
+        btn("بعد أسبوع", () => later(daysFromNow(7)), "ghost"),
+        date,
+        btn("لحد التاريخ ده", () => {
+          if (!date.value) throw new Error("اختار تاريخ الأول");
+          return later(date.value);
+        }),
+      );
+      return form;
+    }
+
+    function taskCard(t, kind) {
+      const card = el("article", null, "card task");
+      const tone = toneOf(t.priority);
+      if (tone) card.dataset.tone = tone;
+      if (kind === "done") card.classList.add("is-done");
+
+      const head = row(el("h3", t.title), badge(PRIORITIES[t.priority], tone));
+      if (t.status === "doing") head.append(badge("▶️ شغّال عليها", "info"));
+      const meta = row(...[
+        t.due_date && `📅 تسليم: ${dayName(t.due_date)}`,
+        t.scheduled_date && `🚩 هبدأ: ${dayName(t.scheduled_date)}`,
+        t.postponed_until && `⏳ مؤجلة لحد: ${dayName(t.postponed_until)}`,
+        t.lesson && `📚 ${t.lesson.title_ar}`,
+        t.project && `🚀 ${t.project.name}`,
+        t.skill && `🎯 ${t.skill.name_ar || t.skill.name}`,
+      ].filter(Boolean).map((text) => badge(text)));
+      card.append(head, meta);
+      if (t.notes) card.append(el("p", t.notes));
+
+      const box = el("div");
+      const toggle = (text, key, build) => btn(text, () => {
+        const same = box.dataset.open === key;
+        box.dataset.open = same ? "" : key;
+        box.replaceChildren();
+        if (!same) box.append(build());
+      }, "ghost");
+      const act = (text, fn, className) => btn(text, async () => { await fn(); await render(); }, className);
+
+      const actions = row();
+      if (kind === "active") {
+        actions.append(
+          act("✅ تم", () => completeTask(t.id)),
+          toggle("تعديل", "edit", () => editForm(t)),
+          toggle("تأجيل", "later", () => postponeForm(t)),
+        );
+      } else if (kind === "postponed") {
+        actions.append(
+          act("رجّعها دلوقتي", () => reopenTask(t.id)),
+          toggle("تغيير التاريخ", "later", () => postponeForm(t)),
+        );
+      } else {
+        actions.append(act("افتحها تاني", () => reopenTask(t.id), "ghost"));
+      }
+            const del = btn("🗑️ حذف", async () => {
+        scheduleDelete(t.id);
+        undoBar("اتمسحت", UNDO_MS,
+          safe(async () => { undoDelete(t.id); await render(); }),
+          render);
+        await render();
+      }, "remove");
+      del.dataset.undo = "yes";
+      actions.append(del);
+      
+      card.append(actions, box);
+      return card;
+    }
+
+    function paint(box, items, kind, empty) {
+      if (!items.length) { box.replaceChildren(el("p", empty, "empty")); return; }
+      box.replaceChildren(...items.map((t) => taskCard(t, kind)));
+    }
+    function paintActive() {
+      const q = $("find").value.trim().toLowerCase();
+      paint($("list"), active.filter((t) => t.title.toLowerCase().includes(q)), "active",
+        q ? "مفيش مهمة بالاسم ده." : "مفيش مهام. ابدأ بمهمة صغيرة.");
+    }
+
+    const render = safe(async () => {
+      const [a, p, d] = await Promise.all([listTasks(), listPostponed(), listDone()]);
+      active = a;
+      $("nActive").textContent = a.length;
+      $("nLater").textContent = p.length;
+      $("nDone").textContent = d.length;
+      paintActive();
+      paint($("postponed"), p, "postponed", "مفيش مهام مؤجلة.");
+      paint($("done"), d, "done", "لسه مفيش مهام اتخلصت.");
+    });
+
+    function showTab(name) {
+      for (const s of document.querySelectorAll(".tab")) s.hidden = s.id !== "tab-" + name;
+      for (const b of document.querySelectorAll(".tabs button")) b.classList.toggle("on", b.dataset.tab === name);
+    }
+    for (const b of document.querySelectorAll(".tabs button")) b.onclick = () => showTab(b.dataset.tab);
+    showTab("active");
+
+    const init = safe(async () => {
+      const [s, l, projRes] = await Promise.all([
+        listSkills(), listLessons(),
+        supabase.from("projects").select("id, name").order("name"),
+      ]);
+      if (projRes.error) throw projRes.error;
+      skills = s; lessons = l; projects = projRes.data;
+
+      for (const [v, label] of Object.entries(PRIORITIES)) $("priority").add(new Option(label, v));
+      $("priority").value = "2";
+      fillSelect($("lesson"), lessons, "بدون درس", (x) => x.title_ar);
+      fillSelect($("project"), projects, "بدون مشروع", (x) => x.name);
+      fillSelect($("skill"), skills, "بدون مهارة", (x) => x.name_ar);
+
+      $("add").onclick = safe(async () => {
+        $("add").disabled = true;
+        try {
+          await addTask($("title").value, Number($("priority").value), {
+            notes: $("notes").value.trim() || null,
+            due_date: $("due").value || null,
+            scheduled_date: $("sched").value || null,
+            lesson_id: $("lesson").value || null,
+            project_id: $("project").value || null,
+            skill_id: $("skill").value || null,
+          });
+          for (const id of ["title", "notes", "due", "sched", "lesson", "project", "skill"]) $(id).value = "";
+          showTab("active");
+          await render();
+        } finally { $("add").disabled = false; }
+      });
+      $("title").onkeydown = (e) => { if (e.key === "Enter") $("add").click(); };
+      $("find").oninput = paintActive;
+      await render();
+    });
+
+    if (await requireUser()) init();
+  </script>
+</body>
+</html>

@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>⚡</text></svg>">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>معمل التمارين</title>
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/roadmap.css">
+  <link rel="stylesheet" href="css/pages.css">
+</head>
+<body>
+  <div id="nav"></div>
+  <h1>معمل التمارين</h1>
+  <p>لو حليت التمرين بتلميح أو بعد ما شفت الحل، بيتسجل "محلول بمساعدة" ومابيتحسبش إتقان. ده تسجيل للواقع مش حكم عليك.</p>
+  <p id="err"></p>
+  <p id="ok"></p>
+
+  <div class="grid mini">
+    <div class="card"><strong id="nTotal">0</strong><small>تمارين</small></div>
+    <div class="card"><strong id="nIndep">0</strong><small>محلولة باستقلالية</small></div>
+    <div class="card"><strong id="nUnsolved">0</strong><small>لسه</small></div>
+  </div>
+
+  <div class="tabs">
+    <button class="tab active" data-tab="list">تماريني</button>
+    <button class="tab" data-tab="add">تمرين جديد</button>
+    <button class="tab" data-tab="stats">إحصائيات</button>
+  </div>
+
+  <div id="tab-list">
+    <div class="card">
+      <div class="fields">
+        <label>التصنيف <select id="fCat"></select></label>
+      </div>
+    </div>
+    <div id="list" class="stack"></div>
+  </div>
+
+  <div id="tab-add" hidden>
+    <div class="card">
+      <div class="fields">
+        <input id="title" class="full" placeholder="العنوان">
+        <label>التصنيف <select id="category"></select></label>
+        <label>الصعوبة <select id="difficulty"></select></label>
+        <label>المهارة <select id="skill"></select></label>
+        <label>الوقت المقدّر <input id="est" type="number" min="1" placeholder="بالدقايق"></label>
+        <textarea id="description" class="text full" rows="3" placeholder="الوصف"></textarea>
+        <textarea id="instructions" class="text full" rows="3" placeholder="التعليمات"></textarea>
+        <textarea id="constraints" class="text full" rows="2" placeholder="القيود"></textarea>
+        <textarea id="expected" class="text full" rows="2" placeholder="النتيجة المتوقعة"></textarea>
+        <textarea id="hints" class="text full" rows="2" placeholder="تلميحات"></textarea>
+        <textarea id="solution" class="text full" rows="4" dir="ltr" placeholder="الحل المرجعي (مخفي لحد ما تطلبه)"></textarea>
+        <button id="add">💾 حفظ التمرين</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="tab-stats" hidden>
+    <div id="stats" class="card stack"></div>
+  </div>
+
+  <script type="module">
+    import "./js/nav.js";
+    import { requireUser } from "./js/auth.js";
+    import { ask } from "./js/dialog.js";
+    import {
+      CATEGORIES, HELP, isIndependentWin, listExercises, addExercise,
+      deleteExercise, addAttempt, stats,
+    } from "./js/practice.service.js";
+    import { listSkills } from "./js/notes.service.js";
+    import { addError } from "./js/errors.service.js";
+
+    // ---------- helpers ----------
+    const $ = (id) => document.getElementById(id);
+    const el = (tag, text, cls) => {
+      const e = document.createElement(tag);
+      if (text !== undefined && text !== null) e.textContent = text;
+      if (cls) e.className = cls;
+      return e;
+    };
+    const safe = (fn) => async (...a) => {
+      try { $("err").textContent = ""; $("ok").textContent = ""; await fn(...a); }
+      catch (e) { $("err").textContent = e.message; $("err").scrollIntoView({ block: "nearest" }); }
+    };
+    const btn = (text, cls, fn) => {
+      const b = el("button", text, cls);
+      if (fn) b.onclick = safe(fn);
+      return b;
+    };
+    const row = (...kids) => { const r = el("div", null, "row"); r.append(...kids); return r; };
+    const badge = (text) => el("span", text, "badge");
+    const card = (tone) => {
+      const c = el("div", null, "card task");
+      if (tone) c.dataset.tone = tone;
+      return c;
+    };
+    const code = (text) => { const p = el("pre", text); p.dir = "ltr"; return p; };
+
+    const LEVEL = { 1: "سهل", 2: "متوسط", 3: "صعب" };
+    const LEVEL_TONE = { 1: "low", 2: "mid", 3: "high" };
+    let skillNames = {};
+
+    // ---------- تبويبات ----------
+    function showTab(name) {
+      document.querySelectorAll(".tabs .tab").forEach((t) =>
+        t.classList.toggle("active", t.dataset.tab === name));
+      for (const n of ["list", "add", "stats"]) $("tab-" + n).hidden = name !== n;
+    }
+    document.querySelectorAll(".tabs .tab").forEach((t) => {
+      t.onclick = () => showTab(t.dataset.tab);
+    });
+
+    // ---------- إضافة تمرين ----------
+    $("add").onclick = safe(async () => {
+      const title = $("title").value.trim();
+      if (!title) throw new Error("اكتب عنوان");
+      await addExercise({
+        title, category: $("category").value, difficulty: Number($("difficulty").value),
+        skill_id: $("skill").value || null, est_minutes: Number($("est").value) || null,
+        description: $("description").value || null, instructions: $("instructions").value || null,
+        constraints_text: $("constraints").value || null, expected_outcome: $("expected").value || null,
+        hints: $("hints").value || null, solution_ref: $("solution").value || null,
+      });
+      for (const id of ["title", "est", "description", "instructions", "constraints", "expected", "hints", "solution"]) $(id).value = "";
+      await render();
+      showTab("list");
+      $("ok").textContent = "اتحفظ التمرين ✅";
+    });
+
+    // ---------- فورم المحاولة ----------
+    function attemptForm(ex) {
+      const f = el("div", null, "fields");
+      const sol = el("textarea", null, "text full"); sol.rows = 5; sol.dir = "ltr"; sol.placeholder = "حلك";
+      const dur = el("input"); dur.type = "number"; dur.min = 0; dur.placeholder = "بالدقايق";
+      const durL = el("label", "المدة "); durL.append(dur);
+      const help = el("select");
+      for (const [v, l] of Object.entries(HELP)) help.append(new Option(l, v));
+      const helpL = el("label", "المساعدة "); helpL.append(help);
+      const ok = el("input"); ok.type = "checkbox"; ok.style.width = "auto";
+      const okL = el("label", " نجحت"); okL.prepend(ok);
+      const err = el("textarea", null, "text full"); err.rows = 2; err.placeholder = "تفاصيل الخطأ (لو مانجحتش)";
+      const refl = el("textarea", null, "text full"); refl.rows = 2; refl.placeholder = "تأمل: إيه اللي اتعلمته؟ إيه اللي كان صعب؟";
+      const log = el("input"); log.type = "checkbox"; log.style.width = "auto";
+      const logL = el("label", " سجّل الخطأ في دفتر الأخطاء"); logL.prepend(log);
+
+      const save = btn("💾 حفظ المحاولة", null, async () => {
+        await addAttempt(ex, {
+          user_solution: sol.value || null, duration_min: dur.value === "" ? null : Number(dur.value),
+          success: ok.checked, help_used: help.value,
+          error_details: err.value.trim() || null, reflection: refl.value.trim() || null,
+        });
+        if (!ok.checked && log.checked && err.value.trim()) {
+          await addError({ title: "تمرين: " + ex.title, category: "practice", error_message: err.value.trim() });
+        }
+        await render();
+        $("ok").textContent = "اتسجلت المحاولة ✅";
+      });
+
+      f.append(sol, durL, helpL, okL, err, refl, logL, save);
+      return f;
+    }
+
+    // ---------- سجل المحاولات ----------
+    function history(ex) {
+      const box = el("div", null, "stack");
+      if (!ex.attempts.length) { box.append(el("div", "مفيش محاولات.", "empty")); return box; }
+      for (const t of ex.attempts) {
+        box.append(row(
+          badge(`#${t.attempt_no}`),
+          badge(new Date(t.created_at).toLocaleDateString("ar-EG")),
+          badge(t.success ? "نجحت" : "مانجحتش"),
+          badge(HELP[t.help_used]),
+          badge(`${t.duration_min ?? "-"} دقيقة`),
+        ));
+        if (t.error_details) box.append(el("div", "الخطأ: " + t.error_details));
+        if (t.reflection) box.append(el("div", "تأمل: " + t.reflection));
+        if (t.user_solution) box.append(code(t.user_solution));
+      }
+      return box;
+    }
+
+    // ---------- الإحصائيات ----------
+    function renderStats(s) {
+      $("nTotal").textContent = s.total;
+      $("nIndep").textContent = s.independentSolved;
+      $("nUnsolved").textContent = s.unsolved;
+
+      const st = $("stats");
+      st.replaceChildren();
+      const line = (t) => st.append(el("div", t));
+      line(`إجمالي: ${s.total} | محلول: ${s.solved} (منها باستقلالية: ${s.independentSolved}) | لسه: ${s.unsolved}`);
+      line(s.attempts
+        ? `المحاولات: ${s.attempts} | نسبة النجاح: ${s.successRate}% | نسبة النجاح المستقل: ${s.independentRate}%`
+        : "مفيش محاولات لسه.");
+      line(`الصعوبة: سهل ${s.byDifficulty[0]} | متوسط ${s.byDifficulty[1]} | صعب ${s.byDifficulty[2]}`);
+      line("المهارات: " + (Object.entries(s.bySkill).map(([k, v]) => `${k} (${v})`).join("، ") || "-"));
+      line("أخطاء متكررة: " + (s.repeated.map(([k, c]) => `${k} (${c} مرات)`).join("، ") || "مفيش"));
+    }
+
+    // ---------- القايمة ----------
+    const render = safe(async () => {
+      const all = await listExercises();
+      renderStats(stats(all, skillNames));
+
+      const cat = $("fCat").value;
+      const box = $("list");
+      box.replaceChildren();
+      const list = cat ? all.filter((e) => e.category === cat) : all;
+      if (!list.length) {
+        box.append(el("div", all.length ? "مفيش تمارين في التصنيف ده." : "مفيش تمارين لسه. ضيف واحد من تبويب \"تمرين جديد\".", "empty"));
+        return;
+      }
+
+      for (const ex of list) {
+        const c = card(LEVEL_TONE[ex.difficulty]);
+        c.append(el("b", ex.title));
+
+        const state = ex.attempts.some(isIndependentWin) ? "محلول باستقلالية ✅"
+          : ex.attempts.some((t) => t.success) ? "محلول بمساعدة" : "لسه";
+        c.append(row(
+          badge(CATEGORIES[ex.category]),
+          badge(LEVEL[ex.difficulty]),
+          badge(`${ex.est_minutes ?? "-"} دقيقة`),
+          badge(skillNames[ex.skill_id] ?? "بدون مهارة"),
+          badge(state),
+          badge(`محاولات: ${ex.attempts.length}`),
+        ));
+
+        const box = el("div", null, "stack");
+        let openName = null;
+        const toggle = (text, build) => btn(text, "ghost", async () => {
+          const same = openName === text;
+          box.replaceChildren();
+          openName = null;
+          if (same) return;
+          const content = await build();
+          if (content) { box.append(content); openName = text; }
+        });
+
+        const details = toggle("التفاصيل", () => {
+          const d = el("div", null, "stack");
+          for (const [l, v] of [["الوصف", ex.description], ["التعليمات", ex.instructions], ["القيود", ex.constraints_text], ["المتوقع", ex.expected_outcome]])
+            if (v) d.append(el("div", `${l}: ${v}`));
+          if (!d.children.length) d.append(el("div", "مفيش تفاصيل.", "empty"));
+          return d;
+        });
+        const hint = toggle("تلميح", () =>
+          el("div", ex.hints || "مفيش تلميحات للتمرين ده."));
+        const solution = toggle("الحل المرجعي", async () => {
+          if (!(await ask("لو شفت الحل، سجّل المحاولة \"بعد ما شفت الحل\". تكمّل؟", { ok: "اعرض الحل" }))) return null;
+          return code(ex.solution_ref || "مفيش حل مرجعي.");
+        });
+        const attempt = toggle("محاولة جديدة", () => attemptForm(ex));
+        const hist = toggle("المحاولات", () => history(ex));
+        const del = btn("🗑️ حذف", "remove", async () => {
+          if (!(await ask(`تمسح "${ex.title}" ومحاولاته؟`, { ok: "أيوه، امسحه", danger: true }))) return;
+          await deleteExercise(ex.id);
+          await render();
+        });
+
+        c.append(row(details, hint, solution, attempt, hist, del), box);
+        box && $("list").append(c);
+      }
+    });
+
+    $("fCat").onchange = render;
+
+    // ---------- init ----------
+    async function init() {
+      $("fCat").append(new Option("كل التصنيفات", ""));
+      for (const [v, l] of Object.entries(CATEGORIES)) {
+        $("category").append(new Option(l, v));
+        $("fCat").append(new Option(l, v));
+      }
+      for (const [v, l] of Object.entries(LEVEL)) $("difficulty").append(new Option(l, v));
+      $("difficulty").value = "2";
+
+      $("skill").append(new Option("بدون مهارة", ""));
+      const skills = await listSkills();
+      skillNames = Object.fromEntries(skills.map((s) => [s.id, s.name_ar]));
+      for (const s of skills) $("skill").append(new Option(s.name_ar, s.id));
+
+      await render();
+    }
+
+    if (await requireUser()) safe(init)();
+  </script>
+</body>
+</html>

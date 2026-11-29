@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>⚡</text></svg>">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>المهارات</title>
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/roadmap.css">
+  <link rel="stylesheet" href="css/pages.css">
+</head>
+<body>
+  <div id="nav"></div>
+  <h1>مهاراتي</h1>
+  <p>المستوى بيتحسب من أضعف بُعد في آخر تقييم، ومحتاج دليل مكتوب. التقييم المبني على نسخ حل أو مساعدة بيتحدد بحد أقصى مستوى 2.</p>
+  <p id="err"></p>
+  <p id="ok"></p>
+
+  <div id="skills"></div>
+
+  <script type="module">
+    import "./js/nav.js";
+    import { requireUser } from "./js/auth.js";
+    import { DIMS, LEVELS, listSkillStatus, addAssessment, weakestDim } from "./js/skills.service.js";
+
+    const $ = (id) => document.getElementById(id);
+    function el(tag, text, className) {
+      const node = document.createElement(tag);
+      if (text != null) node.textContent = text;
+      if (className) node.className = className;
+      return node;
+    }
+    const safe = (fn) => async (...a) => {
+      try { $("err").textContent = ""; $("ok").textContent = ""; await fn(...a); }
+      catch (e) { $("err").textContent = e.message; }
+    };
+    function btn(text, fn, className) {
+      const b = el("button", text, className);
+      b.type = "button";
+      b.onclick = safe(fn);
+      return b;
+    }
+    function row(...nodes) {
+      const node = el("div", null, "row");
+      node.append(...nodes);
+      return node;
+    }
+    function badge(text, tone) {
+      const node = el("span", text, "badge");
+      if (tone) node.dataset.tone = tone;
+      return node;
+    }
+    function field(text, input) {
+      const label = el("label", text);
+      label.append(input);
+      return label;
+    }
+
+    const TYPES = { exercise: "تمرين", project: "مشروع", test: "اختبار", explanation: "شرح لحد تاني" };
+    const levelTone = (n) => (n >= 4 ? "low" : n === 3 ? "mid" : "info");
+    const day = (v) => new Date(v).toLocaleDateString("ar-EG");
+
+    function buildForm(skill) {
+      const form = el("div", null, "fields");
+      const sels = {};
+      for (const [k, label] of DIMS) {
+        const s = el("select");
+        for (let i = 0; i <= 5; i++) s.add(new Option(`${i} - ${LEVELS[i]}`, String(i)));
+        sels[k] = s;
+        form.append(field(label, s));
+      }
+      const type = el("select");
+      for (const [v, l] of Object.entries(TYPES)) type.add(new Option(l, v));
+      const note = el("textarea", null, "text full");
+      note.rows = 3;
+      note.placeholder = "الدليل: عملت إيه بالظبط؟ (10 حروف على الأقل)";
+      const ind = el("input");
+      ind.type = "checkbox";
+      ind.checked = true;
+      ind.style.width = "auto";
+      const indLabel = el("label", " عملته بنفسي من غير مساعدة أو نسخ حل", "full");
+      indLabel.prepend(ind);
+      const save = btn("💾 حفظ التقييم", async () => {
+        const a = { evidence_type: type.value, evidence_note: note.value.trim(), independent: ind.checked };
+        for (const [k] of DIMS) a[k] = Number(sels[k].value);
+        await addAssessment(skill.id, a);
+        await render();
+        $("ok").textContent = "اتحفظ التقييم ✅";
+      }, "full");
+      form.append(field("نوع الدليل", type), note, indLabel, save);
+      return form;
+    }
+
+    function buildHistory(skill) {
+      const box = el("div", null, "stack");
+      if (!skill.history.length) { box.append(el("p", "مفيش تقييمات لسه.", "empty")); return box; }
+      for (const h of skill.history) {
+        const item = el("div", null, "card");
+        item.append(row(
+          badge(`📅 ${day(h.created_at)}`),
+          badge(TYPES[h.evidence_type] ?? h.evidence_type, "info"),
+          badge(h.independent ? "باستقلالية" : "بمساعدة", h.independent ? "low" : "mid"),
+          badge(`أضعف بُعد: ${weakestDim(h)[1]}`),
+        ));
+        if (h.evidence_note) item.append(el("p", h.evidence_note));
+        box.append(item);
+      }
+      return box;
+    }
+
+    function skillCard(sk) {
+      const node = el("article", null, "card");
+      node.append(row(el("h3", sk.name_ar || sk.name), badge(`المستوى ${sk.level} - ${LEVELS[sk.level]}`, levelTone(sk.level))));
+      if (sk.name && sk.name_ar) node.append(el("small", sk.name));
+
+      const bar = el("progress");
+      bar.max = 5;
+      bar.value = sk.level;
+      node.append(bar);
+
+      const meta = [];
+      if (sk.latest) {
+        meta.push(badge(`أضعف بُعد: ${weakestDim(sk.latest)[1]}`));
+        if (sk.prevLevel !== null) meta.push(badge(`السابق: ${sk.prevLevel}`));
+        meta.push(badge(`📅 آخر تقييم: ${day(sk.latest.created_at)}`));
+      } else {
+        meta.push(badge("لسه ما اتقيّمتش"));
+      }
+      node.append(row(...meta));
+      if (sk.description) node.append(el("p", sk.description));
+
+      const box = el("div");
+      const toggle = (text, key, build) => btn(text, () => {
+        const same = box.dataset.open === key;
+        box.dataset.open = same ? "" : key;
+        box.replaceChildren();
+        if (!same) box.append(build());
+      }, "ghost");
+      node.append(row(toggle("✍️ قيّم", "form", () => buildForm(sk)), toggle("📜 السجل", "hist", () => buildHistory(sk))), box);
+      return node;
+    }
+
+    const render = safe(async () => {
+      const root = $("skills");
+      root.replaceChildren();
+      const all = await listSkillStatus();
+      if (!all.length) { root.append(el("p", "مفيش مهارات لسه.", "empty")); return; }
+      for (const cat of [...new Set(all.map((s) => s.category))]) {
+        const group = el("div", null, "stack");
+        group.append(el("h3", cat));
+        const g = el("div", null, "grid");
+        g.append(...all.filter((s) => s.category === cat).map(skillCard));
+        group.append(g);
+        root.append(group);
+      }
+    });
+
+    if (await requireUser()) render();
+  </script>
+</body>
+</html>

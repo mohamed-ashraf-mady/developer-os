@@ -1,0 +1,60 @@
+.nav-ico { display: inline-block; vertical-align: middle; flex: none; }
+
+/* لون لكل مجموعة */
+.side .links a[data-g="0"] { --c: var(--primary); }
+.side .links a[data-g="1"] { --c: #06b6d4; }
+.side .links a[data-g="2"] { --c: #10b981; }
+.side .links a[data-g="3"] { --c: #f59e0b; }
+
+.side .links a .nav-tile {
+  display: inline-grid; place-items: center; flex: none;
+  width: 30px; height: 30px; margin-block: -4px; padding: 0; border-radius: 10px;
+  color: var(--c);
+  background: color-mix(in srgb, var(--c) 14%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 28%, transparent);
+  transition: transform .25s cubic-bezier(.34, 1.56, .64, 1), box-shadow .25s, background .25s;
+}
+.side .links a:hover .nav-tile,
+.side .links a:focus-visible .nav-tile {
+  transform: scale(1.12) rotate(-6deg);
+  background: color-mix(in srgb, var(--c) 24%, transparent);
+  box-shadow: inset 0 0 0 1px var(--c), 0 4px 14px color-mix(in srgb, var(--c) 40%, transparent);
+}
+.side .links a.active .nav-tile {
+  color: #fff;
+  background: linear-gradient(135deg, var(--c), color-mix(in srgb, var(--c) 55%, #22d3ee));
+  box-shadow: 0 4px 16px color-mix(in srgb, var(--c) 55%, transparent);
+}
+[data-theme="light"] .side .links a:not(.active) .nav-tile {
+  color: color-mix(in srgb, var(--c) 78%, #000);
+}
+
+/* الأيقونة بترسم نفسها */
+.side .links a:hover .nav-ico path { stroke-dasharray: 1; animation: ico-draw .6s ease; }
+@keyframes ico-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+
+/* اللوجو وزراير تحت */
+.side .brand .brand-ico {
+  width: 22px; height: 22px; margin-inline-end: 8px;
+  color: var(--primary); fill: color-mix(in srgb, var(--primary) 35%, transparent);
+  filter: drop-shadow(0 0 6px var(--primary));
+}
+.actions button .nav-ico { transition: transform .3s; }
+.actions button:hover .nav-ico { transform: rotate(-15deg) scale(1.15); }
+.actions button.with-ico { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.nav-ico.ico-moon { display: none; }
+[data-theme="light"] .nav-ico.ico-sun { display: none; }
+[data-theme="light"] .nav-ico.ico-moon { display: inline-block; }
+
+/* أيقونات البحث Ctrl+K */
+.search .results a .nav-tile { display: inline-grid; place-items: center; margin-inline-end: 8px; vertical-align: middle; }
+
+@media (prefers-reduced-motion: reduce) {
+  .side .links a .nav-tile, .actions button .nav-ico { transition: none; }
+  .side .links a:hover .nav-ico path { animation: none; }
+}
+
+/* أيقونات جوه الصفحات */
+.page-head > span .nav-ico { width: 1.1em; height: 1.1em; }
+.stat .icon .nav-ico { width: 1.2em; height: 1.2em; color: var(--primary); }
+h3 .nav-ico.head-ico { color: var(--primary); }

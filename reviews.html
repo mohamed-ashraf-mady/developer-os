@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>⚡</text></svg>">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>المراجعات</title>
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/roadmap.css">
+  <link rel="stylesheet" href="css/pages.css">
+</head>
+<body>
+  <div id="nav"></div>
+  <h1>المراجعات</h1>
+  <p>نجاح المراجعة معناه إنك فاكر، مش إنك أتقنت. الإتقان بيجي من الأدلة.</p>
+  <p id="err"></p>
+
+  <div class="grid mini">
+    <div class="card"><strong id="nDue">0</strong><small>مستحقة دلوقتي</small></div>
+    <div class="card"><strong id="nUp">0</strong><small>جاية</small></div>
+    <div class="card"><strong id="nLog">0</strong><small>آخر المراجعات</small></div>
+  </div>
+
+  <div class="card">
+    <div class="fields">
+      <input id="title" class="full" placeholder="إيه اللي هتراجعه؟">
+      <label>التاريخ <input id="date" type="date"></label>
+      <button id="add">📅 جدولة بالتاريخ ده</button>
+      <button id="addAuto" class="ghost">⚡ بأول فترة (حسب الإعدادات)</button>
+    </div>
+  </div>
+
+  <div class="tabs">
+    <button type="button" data-tab="due">🔔 مستحقة</button>
+    <button type="button" data-tab="upcoming">⏳ جاية</button>
+    <button type="button" data-tab="log">📜 السجل</button>
+  </div>
+  <section class="tab" id="tab-due"><div class="stack" id="due"></div></section>
+  <section class="tab" id="tab-upcoming"><div class="stack" id="upcoming"></div></section>
+  <section class="tab" id="tab-log">
+    <button type="button" id="clearLog" class="ghost">🗑️ مسح السجل كله</button>
+    <div class="stack" id="log"></div>
+  </section>
+  <script type="module">
+    import "./js/nav.js";
+    import { requireUser } from "./js/auth.js";
+    import { undoBar } from "./js/undo.js";
+    import { ask } from "./js/dialog.js";
+    import {
+      RESULTS, dueReviews, upcomingReviews, listReviewLog, addReview, addReviewOn,
+      rescheduleReview, submitReview, undoResult, scheduleDelete, undoDelete, UNDO_MS,
+      deleteLogEntry, clearReviewLog,
+    } from "./js/reviews.service.js";
+
+    const $ = (id) => document.getElementById(id);
+    function el(tag, text, className) {
+      const node = document.createElement(tag);
+      if (text != null) node.textContent = text;
+      if (className) node.className = className;
+      return node;
+    }
+    const safe = (fn) => async (...a) => {
+      try { $("err").textContent = ""; await fn(...a); }
+      catch (e) { $("err").textContent = e.message; }
+    };
+    function btn(text, fn, className) {
+      const b = el("button", text, className);
+      b.type = "button";
+      b.onclick = safe(fn);
+      return b;
+    }
+    function row(...nodes) {
+      const node = el("div", null, "row");
+      node.append(...nodes);
+      return node;
+    }
+    function badge(text, tone) {
+      const node = el("span", text, "badge");
+      if (tone) node.dataset.tone = tone;
+      return node;
+    }
+    const clearForm = () => { $("title").value = ""; $("date").value = ""; };
+
+    function rescheduleBox(r) {
+      const form = el("div", null, "fields");
+      const d = el("input");
+      d.type = "date";
+      d.value = r.review_date;
+      form.append(d, btn("غيّر الميعاد", async () => {
+        if (!d.value) throw new Error("اختار تاريخ الأول");
+        await rescheduleReview(r.id, d.value);
+        await render();
+      }));
+      return form;
+    }
+
+    function deleteButton(r) {
+      return btn("🗑️ حذف", async () => {
+        scheduleDelete(r.id);
+        undoBar("اتمسحت", UNDO_MS,
+          safe(async () => { undoDelete(r.id); await render(); }),
+          render);
+        await render();
+      }, "remove");
+    }
+
+    function dueCard(r) {
+      const card = el("article", null, "card task");
+      card.dataset.tone = "mid";
+      card.append(
+        row(el("h3", r.title)),
+        row(...[
+          `📅 ميعادها: ${r.review_date}`,
+          `🔁 الفترة: ${r.interval_days} يوم`,
+          r.last_result && `آخر نتيجة: ${RESULTS[r.last_result]}`,
+        ].filter(Boolean).map((t) => badge(t))),
+      );
+      const conf = el("select");
+      conf.add(new Option("ثقتي؟", ""));
+      for (let i = 1; i <= 5; i++) conf.add(new Option(i + "/5", String(i)));
+      const actions = row(conf);
+      for (const result of Object.keys(RESULTS)) {
+        actions.append(btn(RESULTS[result], async () => {
+          const logId = await submitReview(r, result, Number(conf.value) || null);
+          if (logId) {
+            undoBar("اتقيّمت", UNDO_MS,
+              safe(async () => { await undoResult(logId); await render(); }),
+              () => {});
+          }
+          await render();
+        }));
+      }
+      actions.append(deleteButton(r));
+      card.append(actions);
+      return card;
+    }
+
+    function upcomingCard(r) {
+      const card = el("article", null, "card");
+      card.append(row(el("h3", r.title), badge(`📅 ${r.review_date}`, "info")));
+      const box = el("div");
+      const re = btn("تغيير الميعاد", () => {
+        const open = box.children.length > 0;
+        box.replaceChildren();
+        if (!open) box.append(rescheduleBox(r));
+      }, "ghost");
+      card.append(row(re, deleteButton(r)), box);
+      return card;
+    }
+
+    function logCard(x, i, all) {
+      const card = el("article", null, "card");
+      const head = row(
+        el("h3", x.title),
+        badge(RESULTS[x.result] ?? x.result),
+        badge(`📅 ${new Date(x.reviewed_at).toLocaleDateString("ar-EG")}`),
+        ...(x.confidence ? [badge(`ثقة ${x.confidence}/5`, "info")] : []),
+      );
+      // الزرار على آخر تقييم لكل مراجعة بس
+      const isLatest = all.findIndex((o) => o.review_id === x.review_id) === i;
+      if (x.prev && x.review_id && isLatest) {
+        head.append(btn("↩️ رجّع التقييم", async () => {
+          await undoResult(x.id);
+          await render();
+        }, "ghost"));
+      }
+      head.append(btn("🗑️ مسح", async () => {
+        if (!(await ask("مسح السطر ده من السجل؟", { ok: "مسح" }))) return;
+        await deleteLogEntry(x.id);
+        await render();
+      }, "ghost"));
+      card.append(head);
+      return card;
+    }
+
+    function paint(box, items, build, empty) {
+      if (!items.length) { box.replaceChildren(el("p", empty, "empty")); return; }
+      box.replaceChildren(...items.map(build));
+    }
+
+    const render = safe(async () => {
+      const [d, u, l] = await Promise.all([dueReviews(), upcomingReviews(), listReviewLog()]);
+      $("nDue").textContent = d.length;
+      $("nUp").textContent = u.length;
+      $("nLog").textContent = l.length;
+      paint($("due"), d, dueCard, "مفيش مراجعات مستحقة. براحتك.");
+      paint($("upcoming"), u, upcomingCard, "مفيش مراجعات جاية.");
+      paint($("log"), l, logCard, "لسه مفيش مراجعات اتعملت.");
+    });
+
+    function showTab(name) {
+      for (const s of document.querySelectorAll(".tab")) s.hidden = s.id !== "tab-" + name;
+      for (const b of document.querySelectorAll(".tabs button")) b.classList.toggle("on", b.dataset.tab === name);
+    }
+    for (const b of document.querySelectorAll(".tabs button")) b.onclick = () => showTab(b.dataset.tab);
+    showTab("due");
+
+    const init = safe(async () => {
+      $("add").onclick = safe(async () => {
+        await addReviewOn($("title").value, $("date").value);
+        clearForm();
+        showTab("upcoming");
+        await render();
+      });
+      $("addAuto").onclick = safe(async () => {
+        await addReview($("title").value);
+        clearForm();
+        showTab("upcoming");
+        await render();
+      });
+      $("title").onkeydown = (e) => { if (e.key === "Enter") $("addAuto").click(); };
+      await render();
+        $("clearLog").onclick = safe(async () => {
+        if (!(await ask("مسح السجل كله نهائي؟ المراجعات المجدولة مش هتتأثر.", { ok: "مسح الكل" }))) return;
+        await clearReviewLog();
+        await render();
+      });
+    });
+
+    if (await requireUser()) init();
+  </script>
+</body>
+</html>
