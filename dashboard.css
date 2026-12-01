@@ -1,5 +1,5 @@
 @property --angle { syntax: "<angle>"; initial-value: 0deg; inherits: false; }
-@keyframes spin { to { --angle: 360deg; } }
+@keyframes hero-spin { to { --angle: 360deg; } }
 @keyframes float { 50% { transform: translateY(-12px) rotate(8deg); } }
 
 linearGradient stop:first-of-type { stop-color: var(--a1); }
