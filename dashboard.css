@@ -13,7 +13,7 @@ body .card.hero, body .card.hero:hover {
     var(--card-solid);
   animation: rise 0.5s ease both;
 }
-.hero::after { content: "🚀"; position: absolute; inset-inline-end: 28px; top: 18px; font-size: 3.8rem; animation: float 3.5s ease-in-out infinite; }
+.hero::after { content: "🚀"; position: absolute; inset-inline-end: 28px; top: 18px; font-size: 3.8rem; }
 .hero h3 { margin: 0 0 8px; padding-inline-end: 80px; font-size: clamp(1.3rem, 3vw, 1.9rem); }
 .cta { position: relative; display: inline-block; margin-top: 12px; padding: 9px 26px; border-radius: 14px; background: var(--grad); color: #fff; font-weight: 700; box-shadow: var(--glow); transition: 0.2s; }
 .cta:hover { color: #fff; text-decoration: none; filter: brightness(1.12); }
