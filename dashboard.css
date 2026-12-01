@@ -5,13 +5,16 @@
 linearGradient stop:first-of-type { stop-color: var(--a1); }
 linearGradient stop:last-of-type { stop-color: var(--accent); }
 
+@property --angle { syntax: "<angle>"; initial-value: 0deg; inherits: false; }
+@keyframes hero-spin { to { --angle: 360deg; } }
+
 body .card.hero, body .card.hero:hover {
-  position: relative; overflow: hidden; padding: 30px;
-  border: 2px solid rgba(var(--rgb), 0.55);
+  position: relative; overflow: hidden; padding: 30px; border: 2px solid transparent;
   background:
-    linear-gradient(135deg, rgba(var(--rgb), 0.24), transparent 60%),
-    var(--card-solid);
-  animation: rise 0.5s ease both;
+    linear-gradient(135deg, rgba(var(--rgb), 0.24), transparent 60%) padding-box,
+    linear-gradient(var(--card-solid), var(--card-solid)) padding-box,
+    conic-gradient(from var(--angle), var(--a1), var(--accent), transparent, var(--a1)) border-box;
+  animation: rise 0.5s ease both, hero-spin 6s linear infinite;
 }
 .hero::after { content: "🚀"; position: absolute; inset-inline-end: 28px; top: 18px; font-size: 3.8rem; }
 .hero h3 { margin: 0 0 8px; padding-inline-end: 80px; font-size: clamp(1.3rem, 3vw, 1.9rem); }
