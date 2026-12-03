@@ -213,7 +213,7 @@
       link.href = URL.createObjectURL(
         new Blob([JSON.stringify(data, null, 2)], { type: "application/json" })
       );
-      link.download = `developer-os-backup-${data.exported_at.slice(0, 10)}.json`;
+      link.download = `vyntra-backup-${data.exported_at.slice(0, 10)}.json`;
       link.click();
       URL.revokeObjectURL(link.href);
       return "الملف اتنزل ✅";

@@ -303,7 +303,7 @@
     // ---------- التصدير ----------
     $("export").onclick = safe(async () => {
       const { report, sections } = current;
-      const parts = [`# تقرير Developer OS من ${report.from} إلى ${report.to}`];
+      const parts = [`# تقرير  vyntra من ${report.from} إلى ${report.to}`];
       for (const s of sections) {
         const body = s.lines.length
           ? s.lines.map((l) => `- ${l.text ?? l}`).join("\n")

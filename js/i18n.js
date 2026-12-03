@@ -12,7 +12,7 @@ const TEXT = {
   "nav.logout": ["خروج", "Log out"],
   "nav.lang": ["English", "العربية"],
 
-  "login.title": ["Developer OS | دخول", "Developer OS | Sign in"],
+  "login.title": ["vyntra  | دخول", "vyntra | Sign in"],
   "login.email": ["الإيميل", "Email"],
   "login.password": ["الباسورد (8 حروف على الأقل)", "Password (at least 8 characters)"],
   "login.signin": ["دخول", "Sign in"],

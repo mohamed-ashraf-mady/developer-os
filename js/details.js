@@ -60,7 +60,7 @@ document.addEventListener("click", (e) => {
 setTimeout(() => {
   const title = document.querySelector(".page-head h1");
   if (title) {
-    document.title = `${title.textContent} · Developer OS`;
+    document.title = `${title.textContent} · vyntra `;
     if (subtitles[page]) {
       const box = make("div");
       title.before(box);

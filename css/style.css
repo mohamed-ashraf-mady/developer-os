@@ -349,3 +349,10 @@ pre { white-space: pre-wrap; word-break: break-word; font-size: 0.9rem; }
   border-radius: 12px; box-shadow: 0 8px 30px rgba(0, 0, 0, .3); }
 .undo-bar button { margin: 0; }
 
+@supports not (background: conic-gradient(from 1turn, red, blue)) {
+  body .card.hero, body .card.hero:hover {
+    animation: rise 0.5s ease both;
+    border: 2px solid rgba(var(--rgb), 0.5);
+    background: var(--card-solid);
+  }
+}

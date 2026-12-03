@@ -423,8 +423,8 @@ new MutationObserver((list) => {
   setTimeout(() => document.querySelectorAll(".skel").forEach((s) => s.remove()), 10000);
 })();
 
-// عنوان التبويب: "المهام • Developer OS"
-if (!document.title.includes("Developer OS")) document.title = `${document.title} • Developer OS`;
+// عنوان التبويب: "المهام • vyntra"
+if (!document.title.includes("vyntra")) document.title = `${document.title} • vyntra `;
 
 // أيقونة الموقع في التبويب (</> بتدرج بنفسجي)
 if (!document.querySelector("link[rel~='icon']")) {

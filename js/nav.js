@@ -102,7 +102,7 @@ const host = document.getElementById("nav");
 
 if (isLogin) {
   const bar = make("div", "topbar");
-  bar.append(make("span", "brand", "Developer OS"), actions);
+  bar.append(make("span", "brand", "vyntra"), actions);
   host.replaceChildren(bar);
 } else {
   const out = button(t("nav.logout"), async () => {
@@ -128,7 +128,7 @@ if (isLogin) {
     }
   });
   const brand = make("span", "brand");
-  brand.append(icon("bolt", "brand-ico"), "Developer OS");
+  brand.append(icon("bolt", "brand-ico"), "vyntra");
   side.append(brand, links, actions);
 
   const shade = make("div", "shade");
